@@ -32,7 +32,30 @@ export type Prefs = {
   revision_days: number;
   delete_history: boolean;
 };
+export const sourceLabels = {
+  manual: "YouTube Manual Captions",
+  automatic: "YouTube Automatic Captions",
+  translated: "YouTube Translated Captions",
+  whisper: "Local Whisper Transcription",
+};
+export type Provenance = {
+  source: keyof typeof sourceLabels;
+  source_url: string;
+  video_id: string;
+  title: string;
+  channel: string | null;
+  original_language: string | null;
+  language: string | null;
+  method: "smart" | "captions" | "local";
+  retrieved: number;
+  elapsed: number;
+  model: string | null;
+  translated: boolean;
+  from_language?: string;
+};
 export type Job = {
+  provenance: Provenance | null;
+  has_audio: boolean;
   id: number;
   recording: string;
   name: string;
@@ -64,6 +87,7 @@ export type LinkItem = {
   id: number;
   line: number;
   provider: string;
+  mode?: "smart" | "captions" | "local" | null;
   video: string | null;
   status:
     "waiting" | "downloading" | "invalid" | "duplicate" | "failed" | "skipped";
@@ -157,6 +181,11 @@ export async function api<T = unknown>(
     body: data ? body : JSON.stringify(body),
   });
   if (!res.ok) {
+    if (res.status === 405 && path.startsWith("import/youtube")) {
+      throw new Error(
+        "The local server does not support this YouTube action. Once the queue is idle, run stop.ps1, then start.ps1 and refresh this page.",
+      );
+    }
     const error = await res.json().catch(() => null);
     throw new Error(
       typeof error?.detail === "string"

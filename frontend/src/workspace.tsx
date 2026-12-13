@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
+import { YouTubeImport } from "./youtube";
 import { DownloadList, LinkInput, useLinks } from "./links";
 import {
   Plus,
+  Video,
   ArrowRight,
   AudioLines,
+  Captions,
   Ellipsis,
   ListMusic,
   FileAudio2,
@@ -37,6 +40,7 @@ import {
   Empty,
   Badge,
   OptionsForm,
+  sourceLabels,
 } from "./shared";
 
 type Props = { state: State; report: Report; refresh: () => void };
@@ -117,14 +121,19 @@ function Recording({ j }: { j: Job }) {
   return (
     <button className="record" onClick={() => open(j)}>
       <span className="chip-icon">
-        <AudioLines size={20} />
+        {j.has_audio === false ? (
+          <Captions size={20} />
+        ) : (
+          <AudioLines size={20} />
+        )}
       </span>
       <div className="grow min-w-0">
         <h3 className="truncate" title={j.name}>
-          {j.name}
+          {j.has_audio === false ? j.name.replace(/\.json3$/, "") : j.name}
         </h3>
         <p>
           {clock(j.duration)} · {language(j.language || j.options.language)}
+          {j.provenance && <> · {sourceLabels[j.provenance.source]}</>}
           <span className="short-date">{date(j.created).split(",")[0]}</span>
         </p>
       </div>
@@ -150,10 +159,17 @@ export function New({
   links: boolean;
 } & Props) {
   const [o, set] = useState(source?.options || state.preferences.defaults);
-  const [fromLink, setFromLink] = useState(links);
+  const [tab, setTab] = useState(links ? "links" : "files");
+  const fromLink = tab === "links";
   const batch = useLinks();
   const [processing, busy] = useState("");
   const [errors, show] = useState<string[]>([]);
+  if (source && source.has_audio === false)
+    return (
+      <p>
+        This transcript has no audio. <a href="#new">Start a new import</a>
+      </p>
+    );
   async function start() {
     let ok = 0;
     const failed: File[] = [],
@@ -204,7 +220,7 @@ export function New({
     <>
       <Title
         title="New Transcript"
-        sub="Transcribe on this computer in the original spoken language."
+        sub="Import a transcript or transcribe audio on this computer."
       />
       <fieldset disabled={!!processing} className="stack workflow">
         <h2>
@@ -223,9 +239,9 @@ export function New({
               aria-label="Recording source"
             >
               <button
-                aria-pressed={!fromLink}
+                aria-pressed={tab === "files"}
                 onClick={() => {
-                  setFromLink(false);
+                  setTab("files");
                   show([]);
                 }}
               >
@@ -235,16 +251,26 @@ export function New({
               <button
                 aria-pressed={fromLink}
                 onClick={() => {
-                  setFromLink(true);
+                  setTab("links");
                   show([]);
                 }}
               >
                 <Link2 />
                 Paste links
               </button>
+              <button
+                aria-pressed={tab === "youtube"}
+                onClick={() => {
+                  setTab("youtube");
+                  show([]);
+                }}
+              >
+                <Video />
+                YouTube
+              </button>
             </div>
             {fromLink && <LinkInput batch={batch} />}
-            {!fromLink && (
+            {tab === "files" && (
               <Drop
                 add={(next) => {
                   setFiles([...files, ...next]);
@@ -252,7 +278,7 @@ export function New({
                 }}
               />
             )}
-            {!fromLink && files.length > 0 && (
+            {tab === "files" && files.length > 0 && (
               <section className="panel">
                 {files.map((f, i) => (
                   <div key={i} className="record">
@@ -272,40 +298,58 @@ export function New({
             )}
           </>
         )}
-        {errors.map((msg, i) => (
-          <p key={i} className="warn" role="alert">
-            {msg}
-          </p>
-        ))}
-        <section className="panel pad">
-          <h2>
-            <b>2</b>Configure transcription
-          </h2>
-          <OptionsForm options={o} set={set} models={state.models} />
-        </section>
-        <div className="toolbar">
-          <h2 className="grow">
-            <b>3</b>Start transcription
-          </h2>
-          <button
-            className="primary"
-            disabled={
-              (!source && (fromLink ? !batch.submission : !files.length)) ||
-              !state.models.find((m) => m.name === o.model)?.ready
-            }
-            onClick={start}
-          >
-            {processing ? <LoaderCircle className="animate-spin" /> : <Play />}
-            {processing ||
-              (fromLink
-                ? !batch.ready.length
-                  ? "Queue links"
-                  : batch.ready.length === 1
-                    ? "Queue 1 link"
-                    : "Queue " + batch.ready.length + " links"
-                : "Start transcription")}
-          </button>
-        </div>
+        {tab === "youtube" ? (
+          <YouTubeImport
+            report={report}
+            state={state}
+            options={o}
+            set={set}
+            refresh={refresh}
+            processing={processing}
+            busy={busy}
+          />
+        ) : (
+          <>
+            {errors.map((msg, i) => (
+              <p key={i} className="warn" role="alert">
+                {msg}
+              </p>
+            ))}
+            <section className="panel pad">
+              <h2>
+                <b>2</b>Configure transcription
+              </h2>
+              <OptionsForm options={o} set={set} models={state.models} />
+            </section>
+            <div className="toolbar">
+              <h2 className="grow">
+                <b>3</b>Start transcription
+              </h2>
+              <button
+                className="primary"
+                disabled={
+                  (!source && (fromLink ? !batch.submission : !files.length)) ||
+                  !state.models.find((m) => m.name === o.model)?.ready
+                }
+                onClick={start}
+              >
+                {processing ? (
+                  <LoaderCircle className="animate-spin" />
+                ) : (
+                  <Play />
+                )}
+                {processing ||
+                  (fromLink
+                    ? !batch.ready.length
+                      ? "Queue links"
+                      : batch.ready.length === 1
+                        ? "Queue 1 link"
+                        : "Queue " + batch.ready.length + " links"
+                    : "Start transcription")}
+              </button>
+            </div>
+          </>
+        )}
       </fieldset>
     </>
   );
@@ -500,31 +544,39 @@ export function Library({
                       </span>
                     </div>
                   )}
-                  <details className="diagnostics">
-                    <summary>Job details</summary>
-                    <div className="metrics">
-                      <span>Job #{j.id}</span>
-                      <span>{j.options.model}</span>
-                      <span>
-                        {j.device?.toUpperCase() || j.options.device}{" "}
-                        {j.compute}
-                      </span>
-                      <span>Time {clock(j.elapsed)}</span>
-                      <span>
-                        Speed{" "}
-                        {j.elapsed
-                          ? (j.position / j.elapsed).toFixed(2) + "×"
-                          : "—"}
-                      </span>
-                      <span>
-                        RTF{" "}
-                        {j.position ? (j.elapsed / j.position).toFixed(3) : "—"}
-                      </span>
-                      <span>
-                        Language {language(j.language || j.options.language)}
-                      </span>
-                    </div>
-                  </details>
+                  {j.has_audio !== false ? (
+                    <details className="diagnostics">
+                      <summary>Job details</summary>
+                      <div className="metrics">
+                        <span>Job #{j.id}</span>
+                        <span>{j.options.model}</span>
+                        <span>
+                          {j.device?.toUpperCase() || j.options.device}{" "}
+                          {j.compute}
+                        </span>
+                        <span>Time {clock(j.elapsed)}</span>
+                        <span>
+                          Speed{" "}
+                          {j.elapsed
+                            ? (j.position / j.elapsed).toFixed(2) + "×"
+                            : "—"}
+                        </span>
+                        <span>
+                          RTF{" "}
+                          {j.position
+                            ? (j.elapsed / j.position).toFixed(3)
+                            : "—"}
+                        </span>
+                        <span>
+                          Language {language(j.language || j.options.language)}
+                        </span>
+                      </div>
+                    </details>
+                  ) : (
+                    <p className="diagnostics">
+                      Captions only · Retrieved in {j.elapsed.toFixed(1)} s
+                    </p>
+                  )}
                   {j.status === "processing" && <Preview job={j} />}
                   {(j.error || j.note) && (
                     <p className="warn mx-5">{j.error || j.note}</p>
@@ -554,10 +606,12 @@ export function Library({
                           Retry
                         </button>
                       )}
-                      <button onClick={() => go("new/" + j.id)}>
-                        <SlidersHorizontal />
-                        Run again
-                      </button>
+                      {j.has_audio !== false && (
+                        <button onClick={() => go("new/" + j.id)}>
+                          <SlidersHorizontal />
+                          Run again
+                        </button>
+                      )}
                       {!queue && !editor && (
                         <button
                           className="danger"

@@ -1,5 +1,7 @@
 import io
+import json
 import wave
+from urllib.error import HTTPError
 
 import av
 import numpy as np
@@ -9,7 +11,7 @@ from yt_dlp import YoutubeDL
 from yt_dlp.extractor.youtube import YoutubeIE
 from yt_dlp.networking import Response
 
-from backend import AUDIO, models, remote_media, youtube
+from backend import AUDIO, captions, models, remote_media, youtube
 from backend.app import app
 
 ID = "demo_1234-X"
@@ -122,6 +124,9 @@ def test_preview_and_import_audio(monkeypatch, tmp_path, ext):
     assert youtube.progress() is None
     job_url = f"/api/jobs/{result.json()['id']}"
     job = api.get(job_url).json()["job"]
+    assert job["has_audio"] and job["provenance"]["source"] == "whisper"
+    assert job["provenance"]["model"] == "tiny"
+    assert "private-token" not in str(job)
     assert job["status"] == "queued" and job["name"] == f"เสียงทดสอบ.{ext}"
     assert {key: job["options"][key] for key in OPTIONS} == OPTIONS
     rid = job["recording"]
@@ -181,3 +186,211 @@ def test_interrupted_download_cleanup(monkeypatch):
     monkeypatch.setattr(remote_media, "MAX_BYTES", 1)
     mock_video(monkeypatch, filesize=2)
     assert api.post(ENDPOINT, json=BODY).status_code == 400
+
+
+DISCOVER = ENDPOINT + "/discover"
+CAPTIONS = ENDPOINT + "/captions"
+BASE = f"https://www.youtube.com/api/timedtext?v={ID}&fmt=json3&sig=secret&lang="
+
+
+def track(code):
+    return [{"ext": "json3", "url": BASE + code}]
+
+
+def cue(start, length, *tokens):
+    return dict(tStartMs=start, dDurationMs=length, segs=[{"utf8": t} for t in tokens])
+
+
+def provide(monkeypatch, *payloads):
+    requests = []
+    queue = list(payloads)
+
+    class FakeSession:
+        def open(self, request, timeout):
+            requests.append(request.full_url)
+            response = queue.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            data = json.dumps({"events": response}, ensure_ascii=False).encode()
+            result = io.BytesIO(data)
+            result.status = 200
+            result.headers = {"Content-Length": str(len(data))}
+            return result
+
+    monkeypatch.setattr(remote_media, "new_session", FakeSession)
+    return requests
+
+
+def test_caption_editor_without_audio(monkeypatch):
+    mock_video(
+        monkeypatch,
+        formats=[],
+        subtitles={"th": track("th")},
+        automatic_captions={"th-orig": track("th&kind=asr"), "en": track("th&tlang=en")},
+    )
+    monkeypatch.setattr(models, "installed", lambda *_: pytest.fail("Model lookup"))
+    monkeypatch.setattr(YoutubeDL, "dl", lambda *_: pytest.fail("Media download"))
+    before = set(AUDIO.iterdir())
+    requests = provide(
+        monkeypatch,
+        [cue(250, 1000, "วันนี้", "ทดสอบ"), cue(1000, 800, "เสียง")],
+        [cue(0, 900, "duplicate")],
+    )
+    preview = api.post(DISCOVER, json={"url": LINK})
+    assert preview.is_success, preview.text
+    assert "private-token" not in preview.text and "secret" not in preview.text
+    video = preview.json()
+    assert video["original_language"] == "th"
+    assert [t["source"] for t in video["tracks"]] == ["manual", "automatic", "translated"]
+    assert video["recommended"] == video["tracks"][0]["id"]
+    body = {"url": LINK, "track": video["recommended"], "permitted": True}
+    assert api.post(CAPTIONS, json={**body, "permitted": False}).status_code == 400
+    assert not requests
+    result = api.post(CAPTIONS, json=body)
+    assert result.is_success, result.text
+    assert requests == [BASE + "th"]
+    path = f"/api/jobs/{result.json()['id']}"
+    detail = api.get(path).json()
+    job = detail["job"]
+    rid = job["recording"]
+    try:
+        assert job["status"] == "completed" and job["has_audio"] is False
+        source = job["provenance"]
+        assert source["source"] == "manual" and source["method"] == "smart"
+        assert source["model"] is None and source["translated"] is False
+        assert source["video_id"] == ID and source["channel"] == "Test"
+        assert source["retrieved"] and source["elapsed"] >= 0
+        assert "secret" not in str(detail) and "private-token" not in str(detail)
+        assert detail["segments"][0]["text"] == "วันนี้ทดสอบ"
+        assert api.post(path + "/retry").status_code == 409
+        assert api.get(path + "/audio").status_code == 404
+        assert api.get(path + "/audio?enhanced=true").status_code == 404
+        assert api.post(CAPTIONS, json=body).status_code == 409
+        assert api.put(path, json={"version": 0, "changes": {"0": "ทดสอบแก้ไข"}}).is_success
+        for fmt in ("txt", "md", "vtt", "srt", "csv", "json"):
+            out = api.get(path + "/export/" + fmt)
+            assert out.is_success and "ทดสอบแก้ไข" in out.text
+            if fmt == "srt":
+                assert "00:00:00,250 --> 00:00:01,000" in out.text
+            if fmt == "json":
+                assert out.json()["provenance"] == source
+        assert "วันนี้ทดสอบ" in api.get(path + "/export/txt?original=true").text
+        assert before == set(AUDIO.iterdir())
+        removed = []
+        monkeypatch.setattr(models, "remove", removed.append)
+        assert api.delete("/api/models/large-v3").is_success
+        assert removed == ["large-v3"]
+    finally:
+        assert api.delete(f"/api/recordings/{rid}?confirm={rid}").is_success
+
+
+def test_smart_empty_manual_uses_original_asr(monkeypatch):
+    mock_video(
+        monkeypatch,
+        language="en",
+        subtitles={"en": track("en")},
+        automatic_captions={"en-orig": track("en&kind=asr"), "th": track("en&tlang=th")},
+    )
+    calls = provide(monkeypatch, [], [cue(0, 1000, "Hello", " there")])
+    preview = api.post(DISCOVER, json={"url": LINK}).json()
+    response = api.post(
+        CAPTIONS, json={"url": LINK, "track": preview["recommended"], "permitted": True}
+    )
+    assert response.is_success, response.text
+    job = api.get(f"/api/jobs/{response.json()['id']}").json()["job"]
+    rid = job["recording"]
+    assert api.delete(f"/api/recordings/{rid}?confirm={rid}").is_success
+    assert job["provenance"]["source"] == "automatic" and job["language"] == "en"
+    assert calls == [BASE + "en", BASE + "en&kind=asr"]
+
+
+def test_translation_requires_explicit_selection(monkeypatch):
+    mock_video(monkeypatch, language="en", automatic_captions={"th": track("en&tlang=th")})
+    calls = provide(monkeypatch, [cue(0, 1500, "ทดสอบ")])
+    video = api.post(DISCOVER, json={"url": LINK}).json()
+    assert video["recommended"] is None
+    body = dict(url=LINK, track=video["tracks"][0]["id"], permitted=True)
+    assert api.post(CAPTIONS, json=body).status_code == 400
+    assert not calls
+    response = api.post(CAPTIONS, json={**body, "mode": "captions"})
+    assert response.is_success, response.text
+    job = api.get(f"/api/jobs/{response.json()['id']}").json()["job"]
+    rid = job["recording"]
+    assert api.delete(f"/api/recordings/{rid}?confirm={rid}").is_success
+    assert job["language"] == "th" and job["provenance"]["translated"]
+    assert job["provenance"]["original_language"] == "en"
+
+
+def test_unsafe_and_unavailable_captions(monkeypatch):
+    calls = provide(monkeypatch, HTTPError("", 429, "secret", {}, None), OSError("secret"), [])
+    assert api.post(DISCOVER, json={"url": "http://localhost"}).status_code == 400
+    mock_video(monkeypatch, availability="private")
+    assert api.post(DISCOVER, json={"url": LINK}).status_code == 400
+    for url in (
+        "https://localhost/api/timedtext",
+        "https://www.youtube.com.evil.test/api/timedtext",
+        "https://www.youtube.com/redirect",
+        BASE.replace(ID, "wrong") + "en",
+    ):
+        mock_video(monkeypatch, subtitles={"en": [dict(ext="json3", url=url)]})
+        assert not api.post(DISCOVER, json={"url": LINK}).json()["tracks"]
+    mock_video(monkeypatch, subtitles={"en": track("en")})
+    video = api.post(DISCOVER, json={"url": LINK}).json()
+    assert video["recommended"] is None
+    body = dict(mode="captions", url=LINK, permitted=True, track=video["tracks"][0]["id"])
+    assert api.post(CAPTIONS, json={**body, "track": "https://localhost"}).status_code == 400
+    assert not calls
+    for expected in ("rate limit", "connection", "No usable"):
+        response = api.post(CAPTIONS, json=body)
+        assert response.status_code == 400 and expected in response.text
+        assert "secret" not in response.text and youtube.progress() is None
+
+
+def test_normalize_rolling_captions():
+    events = [
+        cue(1000, 1800, "world again"),
+        cue(0, 1500, "hello", " world"),
+        cue(1000, 2000, "world again"),
+        cue(3100, 200, "again"),
+        cue(3500, 2000, "สวัสดี"),
+        cue(4000, 1000, "สวัสดีครับ"),
+        cue(-1, 300, "bad"),
+        cue(5000, 100, "\n"),
+    ]
+    assert captions.normalize(json.dumps({"events": events})) == [
+        dict(start=0, end=1, text="hello world"),
+        dict(start=1, end=3, text="again"),
+        dict(start=3.1, end=3.3, text="again"),
+        dict(start=3.5, end=4, text="สวัสดี"),
+        dict(start=4, end=5, text="ครับ"),
+    ]
+
+
+def test_caption_track_changes_and_original_language(monkeypatch):
+    calls = provide(monkeypatch)
+    mock_video(
+        monkeypatch,
+        language="en",
+        automatic_captions={"en-orig": track("en&kind=asr")},
+        subtitles={"th": track("th")},
+    )
+    preview = api.post(DISCOVER, json={"url": LINK}).json()
+    auto = next(t for t in preview["tracks"] if t["source"] == "automatic")
+    assert preview["recommended"] == auto["id"]
+    mock_video(monkeypatch, language="th", subtitles={"th": track("th")})
+    response = api.post(CAPTIONS, json=dict(url=LINK, track=auto["id"], permitted=True))
+    assert response.status_code == 400 and not calls
+    mock_video(monkeypatch, age_limit=18)
+    assert api.post(DISCOVER, json={"url": LINK}).status_code == 400
+    mock_video(monkeypatch, language="en", subtitles={"th": track("th")})
+    assert api.post(DISCOVER, json={"url": LINK}).json()["recommended"] is None
+
+
+def test_no_captions_requires_separate_authorized_audio(monkeypatch):
+    mock_video(monkeypatch)
+    calls = provide(monkeypatch)
+    preview = api.post(DISCOVER, json={"url": LINK}).json()
+    assert preview["tracks"] == [] and preview["recommended"] is None
+    assert api.post(CAPTIONS, json=dict(url=LINK, track="auto", permitted=True)).status_code == 400
+    assert api.post(ENDPOINT, json={**BODY, "permitted": False}).status_code == 400
+    assert not calls

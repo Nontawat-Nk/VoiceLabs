@@ -7,7 +7,7 @@ from itertools import count
 from fastapi import HTTPException
 
 from . import google_drive, onedrive, remote_media, youtube
-from .schema import LinkBatch
+from .schema import LinkBatch, YouTubeBatch
 
 
 def identify(url):
@@ -32,6 +32,7 @@ class Item:
     status: str = "waiting"
     error: str = ""
     id: int = 0
+    mode: str | None = None
 
     def public(self):
         provider, identifier = self.key
@@ -39,6 +40,7 @@ class Item:
             id=self.id,
             line=self.line,
             provider=provider,
+            mode=self.mode,
             video=identifier if provider == "YouTube" else None,
             status=self.status,
             error=self.error,
@@ -78,9 +80,18 @@ class LinkQueue:
         with self.condition:
             return [item.public() for item, _ in self.items.values()]
 
-    def submit(self, batch: LinkBatch):
+    def submit(self, batch: LinkBatch | YouTubeBatch):
         candidates = [item for item in inspect_links(batch.links) if item.status == "waiting"]
-        if not batch.permitted and any(item.key[0] == "YouTube" for item in candidates):
+        if isinstance(batch, YouTubeBatch):
+            plan = batch.options
+            if plan.mode != "local" and not plan.captions_permitted:
+                raise ValueError("Confirm permission to save captions for all selected videos.")
+            if plan.mode == "local" and not plan.audio_permitted:
+                raise ValueError("Confirm permission to download audio for all selected videos.")
+            candidates = [item for item in candidates if item.key[0] == "YouTube"]
+            for item in candidates:
+                item.mode = plan.mode
+        elif not batch.permitted and any(item.key[0] == "YouTube" for item in candidates):
             raise ValueError("Confirm you have permission to download the YouTube audio.")
         with self.condition:
             active = {

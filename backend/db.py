@@ -5,6 +5,7 @@ from pathlib import Path
 from sqlalchemy import URL, create_engine, event, text
 
 from . import DATA
+from .filenames import repair_filename
 
 engine = create_engine(
     URL.create("sqlite", database=str(DATA / "voicelab.db")),
@@ -75,15 +76,27 @@ def prune(c):
 def jobs(c, job=None):
     data = rows(
         c,
-        """SELECT j.*,r.name,r.duration,r.size,r.created AS imported,r.ext
+        """SELECT j.*,r.name,r.duration,r.size,r.created AS imported,r.ext,
+                    json_extract(r.metadata,'$.youtube') AS youtube
                     FROM jobs j JOIN recordings r ON r.id=j.recording
                     WHERE :job IS NULL OR j.id=:job ORDER BY j.id DESC""",
         job=job,
     )
     for item in data:
+        item["name"] = repair_filename(item["name"])
         item["options"] = json.loads(item["options"])
+        item["has_audio"] = item["ext"] != ".json3"
         if item["status"] == "processing":
             item["elapsed"] = max(0, time.time() - item["started"])
+        origin = item.pop("youtube")
+        if origin:
+            origin = json.loads(origin)
+            origin.update(
+                language=item["language"],
+                elapsed=item["elapsed"],
+                model=item["options"].get("model"),
+            )
+        item["provenance"] = origin
     return data
 
 

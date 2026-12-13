@@ -17,7 +17,17 @@ import {
   X,
   Activity,
 } from "lucide-react";
-import { api, date, clock, language, Job, Report, Empty } from "./shared";
+import {
+  api,
+  date,
+  clock,
+  language,
+  Job,
+  Report,
+  Empty,
+  sourceLabels,
+  Rows,
+} from "./shared";
 import {
   Alternatives,
   NewComparison,
@@ -79,6 +89,8 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
   const stopAt = useRef<number | null>(null);
   const [enhanced, selectTrack] = useState(false);
   const [filter, review] = useState("all");
+  const origin = j.provenance;
+  const hasAudio = j.has_audio !== false;
   const compare = j.options.enhancement === "compare";
   const windows = data.windows ?? [];
   const audio = () => tracks.current[+enhanced]!;
@@ -261,110 +273,153 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
           {date(j.created)} · {language(j.language)} · {clock(j.duration)}
         </p>
       </div>
-      <section className="panel pad player">
-        {(compare ? [false, true] : [false]).map((b) => (
-          <audio
-            key={+b}
-            preload="metadata"
-            ref={(el) => {
-              tracks.current[+b] = el;
-            }}
-            src={"/api/" + uri + "/audio" + (b ? "?enhanced=true" : "")}
-            onTimeUpdate={(e) => {
-              if (b !== enhanced) return;
-              const track = e.currentTarget;
-              if (
-                stopAt.current !== null &&
-                track.currentTime >= stopAt.current
-              ) {
-                track.pause();
-                stopAt.current = null;
-              }
-              tick(track.currentTime);
-            }}
-            onPlay={() => play(true)}
-            onPause={() => {
-              if (b === enhanced) play(false);
-            }}
-            onError={() => report("Could not play this audio file.")}
+      {origin && !focus && (
+        <details className="origin">
+          <summary>
+            {sourceLabels[origin.source]}
+            {!hasAudio ? " · Text only" : ""}
+          </summary>
+          <Rows
+            items={[
+              ["Video", origin.title],
+              ["Channel", origin.channel],
+              ["Source URL", origin.source_url],
+              [
+                "Original language",
+                origin.original_language
+                  ? language(origin.original_language)
+                  : "Unknown",
+              ],
+              ["Transcript language", language(j.language)],
+              [
+                "Processing mode",
+                {
+                  smart: "Smart Auto",
+                  captions: "Caption Retrieval",
+                  local: "Local Transcription",
+                }[origin.method],
+              ],
+              [
+                "Machine translation",
+                origin.translated
+                  ? "Yes · from " + language(origin.from_language || "")
+                  : "No",
+              ],
+              ["Retrieved", date(origin.retrieved)],
+              ["Processing time", origin.elapsed.toFixed(2) + " s"],
+              ["Model", origin.model || "None"],
+            ]}
           />
-        ))}
-        <div className="wave">
-          {peaks.map((value, i) => (
-            <i
-              key={i}
-              className={i / peaks.length <= time / j.duration ? "played" : ""}
-              style={{ height: Math.max(5, Math.sqrt(value) * 100) + "%" }}
+        </details>
+      )}
+      {hasAudio && (
+        <section className="panel pad player">
+          {(compare ? [false, true] : [false]).map((b) => (
+            <audio
+              key={+b}
+              preload="metadata"
+              ref={(el) => {
+                tracks.current[+b] = el;
+              }}
+              src={"/api/" + uri + "/audio" + (b ? "?enhanced=true" : "")}
+              onTimeUpdate={(e) => {
+                if (b !== enhanced) return;
+                const track = e.currentTarget;
+                if (
+                  stopAt.current !== null &&
+                  track.currentTime >= stopAt.current
+                ) {
+                  track.pause();
+                  stopAt.current = null;
+                }
+                tick(track.currentTime);
+              }}
+              onPlay={() => play(true)}
+              onPause={() => {
+                if (b === enhanced) play(false);
+              }}
+              onError={() => report("Could not play this audio file.")}
             />
           ))}
-          <input
-            type="range"
-            aria-label="Seek"
-            min={0}
-            max={j.duration}
-            step=".01"
-            value={time}
-            onChange={(e) => seek(+e.target.value)}
-          />
-          <span style={{ left: (time / j.duration) * 100 + "%" }} />
-        </div>
-        <div className="toolbar">
-          <button
-            className="icon"
-            title="Back 5 seconds"
-            aria-label="Back 5 seconds"
-            onClick={() => seek(time - 5)}
-          >
-            <RotateCcw />
-          </button>
-          <button
-            className="primary"
-            aria-label={playing ? "Pause" : "Play"}
-            onClick={() =>
-              playing
-                ? audio().pause()
-                : audio()
-                    .play()
-                    .catch(() => report("Unable to play this audio."))
-            }
-          >
-            {playing ? <Pause /> : <Play />}
-          </button>
-          <button
-            className="icon"
-            title="Forward 5 seconds"
-            aria-label="Forward 5 seconds"
-            onClick={() => seek(time + 5)}
-          >
-            <RotateCw />
-          </button>
-          <span className="mono grow">
-            {clock(time)} / {clock(j.duration)}
-          </span>
-          <button
-            className="icon"
-            aria-label="Find current segment"
-            title="Find current segment"
-            onClick={locate}
-          >
-            <LocateFixed />
-          </button>
-          <select
-            aria-label="Playback speed"
-            defaultValue="1"
-            onChange={(e) => {
-              audio().playbackRate = +e.target.value;
-            }}
-          >
-            {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((n) => (
-              <option key={n} value={n}>
-                {n}×
-              </option>
+          <div className="wave">
+            {peaks.map((value, i) => (
+              <i
+                key={i}
+                className={
+                  i / peaks.length <= time / j.duration ? "played" : ""
+                }
+                style={{ height: Math.max(5, Math.sqrt(value) * 100) + "%" }}
+              />
             ))}
-          </select>
-        </div>
-      </section>
-      {!focus && (
+            <input
+              type="range"
+              aria-label="Seek"
+              min={0}
+              max={j.duration}
+              step=".01"
+              value={time}
+              onChange={(e) => seek(+e.target.value)}
+            />
+            <span style={{ left: (time / j.duration) * 100 + "%" }} />
+          </div>
+          <div className="toolbar">
+            <button
+              className="icon"
+              title="Back 5 seconds"
+              aria-label="Back 5 seconds"
+              onClick={() => seek(time - 5)}
+            >
+              <RotateCcw />
+            </button>
+            <button
+              className="primary"
+              aria-label={playing ? "Pause" : "Play"}
+              onClick={() =>
+                playing
+                  ? audio().pause()
+                  : audio()
+                      .play()
+                      .catch(() => report("Unable to play this audio."))
+              }
+            >
+              {playing ? <Pause /> : <Play />}
+            </button>
+            <button
+              className="icon"
+              title="Forward 5 seconds"
+              aria-label="Forward 5 seconds"
+              onClick={() => seek(time + 5)}
+            >
+              <RotateCw />
+            </button>
+            <span className="mono grow">
+              {clock(time)} / {clock(j.duration)}
+            </span>
+            <button
+              className="icon"
+              aria-label="Find current segment"
+              title="Find current segment"
+              onClick={locate}
+            >
+              <LocateFixed />
+            </button>
+            <select
+              aria-label="Playback speed"
+              defaultValue="1"
+              onChange={(e) => {
+                audio().playbackRate = +e.target.value;
+              }}
+            >
+              {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((n) => (
+                <option key={n} value={n}>
+                  {n}×
+                </option>
+              ))}
+            </select>
+          </div>
+        </section>
+      )}
+      {hasAudio && !focus && (
         <div className="inspection">
           <div className="toolbar">
             <button
@@ -561,13 +616,17 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
           <div
             id={"part-" + s.sequence}
             className={
-              "segment " + (time >= s.start && time < s.end ? "current" : "")
+              "segment " +
+              (hasAudio && time >= s.start && time < s.end ? "current" : "")
             }
             key={s.sequence}
           >
             <button
               className="mono"
-              title="Seek to segment"
+              disabled={!hasAudio}
+              title={
+                hasAudio ? "Seek to segment" : "Timestamp · no local audio"
+              }
               onClick={() => seek(s.start)}
             >
               {clock(s.start)}

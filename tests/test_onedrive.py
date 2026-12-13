@@ -6,7 +6,7 @@ from urllib.error import HTTPError
 import av
 from fastapi.testclient import TestClient
 
-from backend import AUDIO, models, remote_media
+from backend import AUDIO, db, models, remote_media
 from backend.app import app
 
 LINK = "https://1drv.ms/v/s!test"
@@ -43,6 +43,15 @@ def fake_download(monkeypatch, response, redirect=TARGET):
     return urls
 
 
+def test_raw_utf8_filename():
+    name = "2026-12-07 ไลฟ์ย้อนหลังประจำวันจันทร์.mp4"
+    headers = Message()
+    headers["Content-Disposition"] = f'attachment; filename="{name.encode().decode("latin-1")}"'
+    assert remote_media.safe_filename(headers.get_filename()) == name
+    assert remote_media.safe_filename(name) == name
+    assert remote_media.safe_filename("Déjà vu.mp4") == "Déjà vu.mp4"
+
+
 def test_onedrive_to_queue(tmp_path, monkeypatch):
     src = tmp_path / "test.mp4"
     with av.open(str(src), "w") as output:
@@ -75,7 +84,14 @@ def test_onedrive_to_queue(tmp_path, monkeypatch):
         assert decoded.getframerate() == 16000 and decoded.getnframes() >= 16000
 
     fake_download(monkeypatch, RecordingResponse(mp4, "application/octet-stream", len(mp4)))
-    assert api.post("/api/import/onedrive", json=body).status_code == 409
+    # Simulate a recording stored before the filename fix.
+    with db.engine.begin() as c:
+        db.sql(c, "UPDATE recordings SET name=:name WHERE id=:rid",
+               name="ทดสอบ.mp4".encode().decode("latin-1"), rid=recording)
+    assert api.get(job_url).json()["job"]["name"] == "ทดสอบ.mp4"
+    duplicate = api.post("/api/import/onedrive", json=body)
+    assert duplicate.status_code == 409
+    assert "Already imported as ทดสอบ.mp4." in duplicate.json()["detail"]
     assert api.post(job_url + "/cancel").is_success
     assert api.delete(f"/api/recordings/{recording}?confirm={recording}").is_success
 

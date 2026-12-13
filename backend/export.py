@@ -38,7 +38,12 @@ def render(job, parts, fmt, timestamps=True, original=False):
             if timestamps and s["words"]:
                 row["original_words"] = s["words"]
         return json.dumps(
-            dict(name=job["name"], language=job["language"], segments=rows),
+            dict(
+                name=job["name"],
+                language=job["language"],
+                segments=rows,
+                **({"provenance": job["provenance"]} if job.get("provenance") else {}),
+            ),
             ensure_ascii=False,
             indent=2,
         )

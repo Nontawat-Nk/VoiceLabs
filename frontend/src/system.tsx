@@ -284,7 +284,7 @@ export function Settings({
   );
 }
 export function ActivityLog({ state }: { state: State }) {
-  const done = state.jobs.filter(completed);
+  const done = state.jobs.filter((j) => j.has_audio !== false && completed(j));
   const elapsed = done.reduce((sum, j) => sum + j.elapsed, 0);
   const duration = done.reduce((sum, j) => sum + j.duration, 0);
   return (
@@ -306,7 +306,7 @@ export function ActivityLog({ state }: { state: State }) {
               ),
             ],
             [
-              "Average speed for completed jobs",
+              "Average speed for completed audio jobs",
               elapsed ? (duration / elapsed).toFixed(2) + "×" : "—",
             ],
           ]}
