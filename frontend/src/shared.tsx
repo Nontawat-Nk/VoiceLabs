@@ -57,8 +57,21 @@ export type Model = {
   downloaded: number | null;
   error: string;
 };
+export type LinkItem = {
+  id: number;
+  line: number;
+  provider: string;
+  video: string | null;
+  status:
+    "waiting" | "downloading" | "invalid" | "duplicate" | "failed" | "skipped";
+  error: string;
+};
+export const pendingDownload = (item: LinkItem) =>
+  item.status === "waiting" || item.status === "downloading";
 export type State = {
   jobs: Job[];
+  downloads: LinkItem[];
+  youtube: { phase: string; received: number; total: number | null } | null;
   preferences: Prefs;
   default_device: string;
   models: Model[];
@@ -219,7 +232,17 @@ export function Rows({ items }: { items: [string, React.ReactNode][] }) {
     </dl>
   );
 }
-const formats = ["M4A", "MP3", "WAV", "AAC", "FLAC", "OGG", "MP4", "MOV"];
+const formats = [
+  "M4A",
+  "MP3",
+  "WAV",
+  "AAC",
+  "FLAC",
+  "OGG",
+  "MP4",
+  "MOV",
+  "WebM",
+];
 function Signal({ right = false }) {
   return (
     <svg

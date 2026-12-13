@@ -19,7 +19,7 @@ import {
   Menu,
   CircleHelp,
 } from "lucide-react";
-import { State, api, go, bytes, pending } from "./shared";
+import { State, api, go, bytes, pending, pendingDownload } from "./shared";
 import { Overview, New, Library } from "./workspace";
 import { Models, Hardware, Settings, About, ActivityLog } from "./system";
 import { Editor } from "./editor";
@@ -78,6 +78,8 @@ function App() {
     return () => window.removeEventListener("hashchange", change);
   }, []);
   const busy =
+    !!state?.youtube ||
+    state?.downloads.some(pendingDownload) ||
     state?.jobs.some(pending) ||
     state?.models.some((m) => m.downloaded !== null);
   useEffect(() => {
@@ -94,7 +96,9 @@ function App() {
   const [key, id] = hash.slice(1).split("/");
   const [page, label] = pages.find(([k]) => k === key) || pages[0];
   const props = { state, report, refresh };
-  const count = state.jobs.filter(pending).length;
+  const count =
+    state.jobs.filter(pending).length +
+    state.downloads.filter(pendingDownload).length;
   const running = state.jobs.find((j) => j.status === "processing");
   const model = running?.options.model || state.preferences.defaults.model;
   const ready = state.models.find((m) => m.name === model)?.ready;

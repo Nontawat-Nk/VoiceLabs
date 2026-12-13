@@ -1,56 +1,27 @@
 """Download a user-selected Teams MP4 over Microsoft HTTPS."""
 
-import http.client
 import re
-import shutil
-from http.cookiejar import CookieJar
-from urllib.error import HTTPError, URLError
-from urllib.parse import unquote, urljoin, urlsplit
-from urllib.request import (
-    HTTPCookieProcessor,
-    HTTPRedirectHandler,
-    ProxyHandler,
-    Request,
-    build_opener,
-)
+from urllib.parse import unquote, urlsplit
 
-from . import AUDIO, audio
+from . import remote_media
 
-MAX_BYTES = 4 * 1024**3
-DISK_RESERVE = 128 * 1024**2
-CHUNK = 1024**2
 ACCESS_ERROR = (
     "OneDrive did not provide a downloadable video. Use a link that allows downloading "
     "without sign-in, or download the MP4 in your browser and import it as a local file."
 )
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+LINK_ERROR = "Use an HTTPS OneDrive or SharePoint recording link."
 
 
 def validate_url(url):
-    if not url or len(url) > 8192 or re.search(r"[\x00-\x20\x7f\\]", url):
-        raise ValueError("Enter a valid HTTPS sharing link.")
-    try:
-        parsed = urlsplit(url)
-        host = parsed.hostname or ""
-        valid = (
-            parsed.scheme == "https"
-            and parsed.username is None
-            and parsed.port in (None, 443)
-            and (
-                host in ("1drv.ms", "onedrive.live.com")
-                or re.fullmatch(r"[a-z0-9-]+\.sharepoint\.com", host)
-                or re.fullmatch(r"[a-z0-9.-]+\.files\.1drv\.com", host)
-            )
-        )
-    except ValueError:
-        valid = False
-    if not valid:
-        raise ValueError("Use an HTTPS OneDrive or SharePoint recording link.")
-    return parsed._replace(fragment="")
+    parsed = remote_media.https_url(url, LINK_ERROR)
+    host = parsed.hostname
+    if (
+        host in ("1drv.ms", "onedrive.live.com")
+        or re.fullmatch(r"[a-z0-9-]+\.sharepoint\.com", host)
+        or re.fullmatch(r"[a-z0-9.-]+\.files\.1drv\.com", host)
+    ):
+        return parsed
+    raise ValueError(LINK_ERROR)
 
 
 def download_url(parsed):
@@ -67,11 +38,11 @@ def download_url(parsed):
     return parsed.geturl()
 
 
-def filename(headers, url):
-    path = headers.get_filename() or unquote(urlsplit(url).path)
-    leaf = path.replace("\\", "/").rsplit("/", 1)[-1]
-    leaf = re.sub(r'[\x00-\x1f\x7f<>:"|?*]', "", leaf).strip()
-    return leaf if 4 < len(leaf) <= 255 and leaf.lower().endswith(".mp4") else "Teams recording.mp4"
+def redirect_url(current, target):
+    parsed = validate_url(target)
+    if urlsplit(current).hostname == "1drv.ms":
+        return download_url(parsed)
+    return parsed.geturl()
 
 
 def stage_video(response, url):
@@ -81,60 +52,16 @@ def stage_video(response, url):
         "application/octet-stream",
     ):
         raise ValueError(ACCESS_ERROR)
-    size = response.headers.get("Content-Length")
-    if size is not None:
-        if not re.fullmatch(r"[0-9]{1,16}", size) or int(size) > MAX_BYTES:
-            raise ValueError("The recording exceeds the 4 GiB download limit.")
-        size = int(size)
-    limit = min(MAX_BYTES, shutil.disk_usage(AUDIO).free - DISK_RESERVE)
-    if limit <= 0 or (size is not None and size > limit):
-        raise ValueError("There is not enough local space for this recording.")
-
-    def chunks():
-        received = 0
-        while chunk := response.read(CHUNK):
-            received += len(chunk)
-            if received > limit:
-                raise ValueError("The recording exceeds the 4 GiB limit or available local space.")
-            yield chunk
-        if not received or (size is not None and received != size):
-            raise ValueError("The recording download was incomplete. Try the link again.")
-
-    name = filename(response.headers, url)
-    return name, audio.stage_source(chunks(), name)
+    name = remote_media.safe_filename(
+        response.headers.get_filename() or unquote(urlsplit(url).path)
+    )
+    if len(name) <= 4 or not name.lower().endswith(".mp4"):
+        name = "Teams recording.mp4"
+    return remote_media.stage(response, name)
 
 
 def download(link):
-    parsed = validate_url(link.strip())
-    url = download_url(parsed)
-    # Session cookies, if issued by Microsoft, are scoped to this request only.
-    opener = build_opener(ProxyHandler({}), NoRedirect(), HTTPCookieProcessor(CookieJar()))
-    try:
-        for _ in range(9):
-            try:
-                response = opener.open(
-                    Request(url, headers={"Accept-Encoding": "identity"}), timeout=30
-                )
-            except HTTPError as exc:
-                with exc:
-                    if exc.code not in (301, 302, 303, 307, 308) or not exc.headers.get("Location"):
-                        raise ValueError(ACCESS_ERROR) from None
-                    try:
-                        target = validate_url(urljoin(url, exc.headers["Location"]))
-                    except ValueError:
-                        raise ValueError(ACCESS_ERROR) from None
-                    url = (
-                        download_url(target)
-                        if urlsplit(url).hostname == "1drv.ms"
-                        else target.geturl()
-                    )
-            else:
-                with response:
-                    if response.status != 200:
-                        raise ValueError(ACCESS_ERROR)
-                    return stage_video(response, url)
-    except (URLError, OSError, http.client.HTTPException):
-        raise ValueError(
-            "The recording could not be downloaded or saved. Check your connection and local storage."
-        ) from None
-    raise ValueError("OneDrive returned too many redirects. Try the original recording link.")
+    url = download_url(validate_url(link.strip()))
+    return remote_media.receive(
+        remote_media.new_session(), url, redirect_url, stage_video, ACCESS_ERROR
+    )

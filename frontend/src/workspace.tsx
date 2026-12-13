@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { DownloadList, LinkInput, useLinks } from "./links";
 import {
   Plus,
   ArrowRight,
@@ -18,6 +19,7 @@ import {
   Play,
   ArrowUpRight,
   LoaderCircle,
+  Link2,
 } from "lucide-react";
 import {
   State,
@@ -28,6 +30,7 @@ import {
   unique,
   completed,
   pending,
+  pendingDownload,
   clock,
   bytes,
   language,
@@ -199,11 +202,10 @@ export function New({
   source,
 }: { files: File[]; setFiles: (f: File[]) => void; source?: Job } & Props) {
   const [o, set] = useState(source?.options || state.preferences.defaults);
-  const [input, setInput] = useState("file");
-  const [link, setLink] = useState("");
+  const [fromLink, setFromLink] = useState(false);
+  const batch = useLinks();
   const [processing, busy] = useState("");
   const [errors, show] = useState<string[]>([]);
-  const fromLink = !source && input === "onedrive";
   async function start() {
     let ok = 0;
     const failed: File[] = [],
@@ -215,9 +217,16 @@ export function New({
         await api("jobs/" + source.id + "/retry", "POST", o);
         ok++;
       } else if (fromLink) {
-        busy("Downloading recording…");
-        await api("import/onedrive", "POST", { url: link.trim(), options: o });
-        setLink("");
+        if (!batch.submission) return;
+        busy("Queuing links…");
+        const { links, permitted, count } = batch.submission;
+        const { added } = await api<{ added: number }>("import/links", "POST", {
+          links,
+          options: o,
+          permitted,
+        });
+        if (added < count)
+          report(added + " added. Other links are already in the queue.");
       } else
         for (const [i, file] of files.entries()) {
           busy("Importing " + (i + 1) + " of " + files.length);
@@ -257,46 +266,33 @@ export function New({
           </section>
         ) : (
           <>
-            <section className="panel pad">
-              <label>
-                Recording source
-                <select
-                  value={input}
-                  onChange={(event) => {
-                    setInput(event.target.value);
-                    show([]);
-                  }}
-                >
-                  <option value="file">Local files</option>
-                  <option value="onedrive">Teams recording link</option>
-                </select>
-              </label>
-              {fromLink && (
-                <div className="mt-4">
-                  <label>
-                    OneDrive or SharePoint link
-                    <input
-                      type="url"
-                      value={link}
-                      maxLength={8192}
-                      autoComplete="off"
-                      spellCheck={false}
-                      aria-describedby="onedrive-help"
-                      onChange={(event) => {
-                        setLink(event.target.value);
-                        show([]);
-                      }}
-                    />
-                  </label>
-                  <p id="onedrive-help">
-                    Paste the recording’s sharing link. VoiceLab downloads the
-                    MP4 and processes it on this computer. If the link requires
-                    Microsoft sign-in, download the video in your browser and
-                    select Local files.
-                  </p>
-                </div>
-              )}
-            </section>
+            <div
+              className="source-picker"
+              role="group"
+              aria-label="Recording source"
+            >
+              <button
+                aria-pressed={!fromLink}
+                onClick={() => {
+                  setFromLink(false);
+                  show([]);
+                }}
+              >
+                <FileAudio2 />
+                Local files
+              </button>
+              <button
+                aria-pressed={fromLink}
+                onClick={() => {
+                  setFromLink(true);
+                  show([]);
+                }}
+              >
+                <Link2 />
+                Paste links
+              </button>
+            </div>
+            {fromLink && <LinkInput batch={batch} />}
             {!fromLink && (
               <Drop
                 add={(next) => {
@@ -341,14 +337,20 @@ export function New({
           <button
             className="primary"
             disabled={
-              (!source && (fromLink ? !link.trim() : !files.length)) ||
+              (!source && (fromLink ? !batch.submission : !files.length)) ||
               !state.models.find((m) => m.name === o.model)?.ready
             }
             onClick={start}
           >
             {processing ? <LoaderCircle className="animate-spin" /> : <Play />}
             {processing ||
-              (fromLink ? "Download and queue" : "Start transcription")}
+              (fromLink
+                ? !batch.ready.length
+                  ? "Queue links"
+                  : batch.ready.length === 1
+                    ? "Queue 1 link"
+                    : "Queue " + batch.ready.length + " links"
+                : "Start transcription")}
           </button>
         </div>
       </fieldset>
@@ -457,6 +459,9 @@ export function Library({
           New transcription
         </button>
       </Title>
+      {queue && (
+        <DownloadList state={state} refresh={refresh} report={report} />
+      )}
       <div className="toolbar">
         <div className="search">
           <Search />
@@ -495,7 +500,9 @@ export function Library({
               all.length
                 ? "No results"
                 : queue
-                  ? "Queue is empty"
+                  ? state.downloads.some(pendingDownload)
+                    ? "Waiting for recordings"
+                    : "Queue is empty"
                   : editor
                     ? "No completed transcripts"
                     : "No recordings yet"
@@ -503,7 +510,9 @@ export function Library({
             sub={
               all.length
                 ? "Try a different search."
-                : "Import a recording to get started."
+                : queue && state.downloads.some(pendingDownload)
+                  ? "Imported recordings will appear here."
+                  : "Import a recording to get started."
             }
           />
         ) : (
