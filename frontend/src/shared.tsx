@@ -82,6 +82,7 @@ export type Model = {
   local: number;
   size: number;
   memory: number;
+  compact?: { free: number; standard: number; heavy: number };
   downloaded: number | null;
   error: string;
 };
@@ -398,6 +399,9 @@ export function OptionsForm({
   set: (o: Options) => void;
   models: Model[];
 }) {
+  const compact = models.find((m) => m.name === o.model)?.compact;
+  const minimum =
+    compact && (o.words || o.beam > 5 ? compact.heavy : compact.standard);
   const update = (item: Partial<Options>) => set({ ...o, ...item });
   return (
     <div className="options">
@@ -470,11 +474,28 @@ export function OptionsForm({
             <option value="cpu">CPU only</option>
           </select>
         </label>
-        {o.device === "cuda_low" && (
-          <p>
-            Uses INT8 and processes one window at a time. Falls back to CPU if
-            GPU memory or support is insufficient.
+        {compact && minimum && o.device !== "cpu" ? (
+          <p role="status">
+            {o.vad ? (
+              <>
+                Large-v3 INT8/FP16 · {compact.free} MiB free at last hardware
+                check · {minimum} MiB required.{" "}
+                {compact.free >= minimum
+                  ? "GPU eligible"
+                  : "CPU expected at this level"}
+                . Free VRAM is checked again at job start.
+              </>
+            ) : (
+              "Enable voice activity detection (VAD) to use Large-v3 with less GPU memory."
+            )}
           </p>
+        ) : (
+          o.device === "cuda_low" && (
+            <p>
+              Uses INT8 and processes one window at a time. Falls back to CPU if
+              GPU memory or support is insufficient.
+            </p>
+          )
         )}
         <div className="fields">
           <label>

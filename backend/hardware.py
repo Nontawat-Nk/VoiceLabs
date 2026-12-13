@@ -1,6 +1,7 @@
 import os
 import platform
 import subprocess
+from dataclasses import dataclass
 
 import psutil
 
@@ -73,22 +74,81 @@ def detect():
     return info
 
 
-def choose(hw, model, requested):
-    if requested == "cuda_low" and hw["cuda"]:
-        # Single-window Turbo on a 4 GiB GTX 1650 Ti peaked near 1150 MiB
-        # with INT8/FP16. Keep headroom and retain other models' normal gates.
-        for kind in ("int8_float16", "int8_float32", "int8"):
-            minimum = MEMORY[model] + 256
-            if model == "turbo":
-                minimum = 1536 if kind == "int8_float16" else 1792
-            if kind in hw["cuda_types"] and hw["free"] >= minimum:
-                return "cuda", kind
-    elif requested != "cpu" and hw["cuda"] and hw["free"] >= MEMORY[model] + 256:
+# MiB of free VRAM, including headroom. Calibrated on a GTX 1650 Ti
+# with one 17-second VAD window at a time. See tests/README.md.
+LARGE_V3_STANDARD = 2560
+LARGE_V3_HEAVY = 2688
+
+
+@dataclass(frozen=True)
+class Selection:
+    device: str
+    compute: str
+    minimum: int = 0
+    low_vram: bool = False
+    note: str | None = None
+
+
+def plan(hw, model, requested, *, vad=True, beam=5, words=False):
+    cpu = "int8" if "int8" in hw["cpu_types"] else "float32"
+    if requested == "cpu":
+        return Selection("cpu", cpu)
+    if not hw["cuda"]:
+        reason = hw.get("reason") or "CUDA is unavailable."
+        return Selection("cpu", cpu, note=f"Using CPU. {reason}")
+
+    free = hw["free"]
+    normal = MEMORY[model] + 256
+    supported = hw["cuda_types"]
+    low = requested == "cuda_low"
+    compact = model == "large-v3" and vad and "int8_float16" in supported and (low or free < normal)
+    if compact:
+        low = True
+        order = ["int8_float16"]
+    elif low:
+        order = ["int8_float16", "int8_float32", "int8"]
+    else:
         order = ["int8_float32", "float32"] if hw["vram"] <= 5120 else []
         order += ["int8_float16", "float16", "int8_float32", "int8", "float32"]
-        for kind in order:
-            if model == "turbo" and not kind.startswith("int8") and hw["free"] < 4800:
-                continue
-            if kind in hw["cuda_types"]:
-                return "cuda", kind
-    return "cpu", "int8" if "int8" in hw["cpu_types"] else "float32"
+
+    candidates = []
+    for kind in order:
+        if kind not in supported:
+            continue
+        minimum = normal
+        if compact:
+            minimum = LARGE_V3_HEAVY if words or beam > 5 else LARGE_V3_STANDARD
+        elif model == "turbo" and low:
+            minimum = 1536 if kind == "int8_float16" else 1792
+        elif model == "turbo" and not kind.startswith("int8"):
+            minimum = 4800
+        candidates.append(minimum)
+        if free >= minimum:
+            note = None
+            if low:
+                note = (
+                    f"Low VRAM mode · {kind} · one window at a time. "
+                    f"{free} MiB free at start, {minimum} MiB required."
+                )
+            return Selection("cuda", kind, minimum, low, note)
+
+    if not candidates:
+        reason = "No supported INT8 mode." if low else "No compatible CUDA compute type."
+        return Selection("cpu", cpu, note=f"Using CPU. {reason}")
+    minimum = min(candidates)
+    note = (
+        f"Using CPU for {model}. {free} MiB of {hw['vram']} MiB VRAM free at start, "
+        f"{minimum} MiB required."
+    )
+    if model == "large-v3" and not compact:
+        note += (
+            " Enable VAD for Low VRAM mode."
+            if "int8_float16" in supported
+            else " Low VRAM mode requires INT8/FP16 support."
+        )
+    return Selection("cpu", cpu, minimum, note=note)
+
+
+def choose(hw, model, requested, **settings):
+    choice = plan(hw, model, requested, **settings)
+    return choice.device, choice.compute

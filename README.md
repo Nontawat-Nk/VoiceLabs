@@ -72,7 +72,16 @@ For an existing installation, stop VoiceLab and run `.\setup.ps1 -Model none` to
 
 ## Sharing GPU memory
 
-Choose **NVIDIA GPU · Low VRAM** under **Device** to process one window at a time with INT8. The model, beam size and enhancement options stay as selected. Turbo checks for at least 1,536 MiB free with INT8/FP16 or 1,792 MiB for other supported INT8 modes. Other models keep their usual memory checks. These estimates are checked when the job starts. Other applications can change memory availability during a run. If CUDA fails, the job restarts on CPU. The queue shows the actual device and compute type.
+**Auto select** and **Prefer NVIDIA GPU** check free VRAM when each job starts. With Large-v3, VAD enabled and CUDA INT8/FP16 support, VoiceLabs can use a single speech window of up to 17 seconds when the regular 7,056 MiB estimate does not fit. **NVIDIA GPU · Low VRAM** explicitly requests one window at a time. The model, beam size, word timestamps and enhancement settings are preserved.
+
+| Configuration | Free VRAM to start |
+| --- | ---: |
+| Large-v3 INT8/FP16 with VAD, beam 1–5, word timestamps off | 2,560 MiB |
+| Large-v3 INT8/FP16 with VAD, beam 6–10 or word timestamps on | 2,688 MiB |
+| Turbo in Low VRAM mode, INT8/FP16 | 1,536 MiB |
+| Turbo in Low VRAM mode, other supported INT8 types | 1,792 MiB |
+
+The lower Large-v3 estimates apply only to the tested compute type with VAD. Other configurations retain their regular checks. See [synthetic GPU measurements](tests/README.md#large-v3-on-a-4-gib-gpu). **Hardware diagnostics → Refresh** updates the displayed snapshot. The queue rechecks immediately before each job. If CUDA fails, the job restarts once on CPU. **CPU only** always stays on CPU.
 
 ## Audio enhancement
 

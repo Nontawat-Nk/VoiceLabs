@@ -201,22 +201,30 @@ def process(job):
 def _process(job):
     options = job["options"]
     hw = hardware.detect()
-    device, compute = hardware.choose(hw, options["model"], options["device"])
-    options["threads"] = min(6, hw["cores"])
-    note = None
-    if device == "cuda" and options["device"] == "cuda_low":
-        note = "Low VRAM mode: processing one audio window at a time."
-    elif device == "cpu" and (
-        options["device"] in ("cuda", "cuda_low") or (hw["cuda"] and options["device"] == "auto")
-    ):
-        note = "Using CPU because CUDA support or free VRAM is insufficient."
+    choice = hardware.plan(
+        hw,
+        options["model"],
+        options["device"],
+        vad=options.get("vad", True),
+        beam=options.get("beam", 5),
+        words=options.get("words", False),
+    )
+    # Keep the user's requested device intact for history, retries and CPU fallback.
+    original = dict(job, options=dict(options, threads=min(6, hw["cores"])))
+    attempt = original
+    if choice.low_vram:
+        attempt = dict(original, options=dict(original["options"], device="cuda_low"))
     try:
-        parts = run_child(job, device, compute, note)
+        parts = run_child(attempt, choice.device, choice.compute, choice.note)
     except (OSError, RuntimeError, ValueError) as exc:
-        if device != "cuda":
+        if choice.device != "cuda":
             raise
         _, kind = hardware.choose(hw, options["model"], "cpu")
-        parts = run_child(job, "cpu", kind, f"CUDA failed. Retrying on CPU. {str(exc)[:300]}")
+        note = (
+            f"CUDA failed ({choice.compute}, {hw['free']} MiB free at start). "
+            f"Retrying on CPU. {str(exc)[:300]}"
+        )
+        parts = run_child(original, "cpu", kind, note)
     if parts is not None:
         complete(job, parts)
 

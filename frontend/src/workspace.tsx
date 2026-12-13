@@ -589,7 +589,13 @@ export function Library({
                   )}
                   {j.status === "processing" && <Preview job={j} />}
                   {(j.error || j.note) && (
-                    <p className="warn mx-5">{j.error || j.note}</p>
+                    <p
+                      className={
+                        !j.error && j.device === "cuda" ? "mx-5" : "warn mx-5"
+                      }
+                    >
+                      {j.error || j.note}
+                    </p>
                   )}
                 </>
               )}

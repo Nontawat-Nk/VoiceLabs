@@ -143,10 +143,15 @@ def transcribe(path: Path, options, device, compute, job):
         cpu_threads=options.get("threads", 4),
     )
     lang = options["language"]
+    compact_large = (
+        options["model"] == "large-v3"
+        and options["device"] == "cuda_low"
+        and compute == "int8_float16"
+    )
     batch = (
         device == "cuda"
         and options["vad"]
-        and options["model"] in ("tiny", "base", "small", "turbo")
+        and (compact_large or options["model"] in ("tiny", "base", "small", "turbo"))
     )
     extra = {}
     engine = model
@@ -157,7 +162,7 @@ def transcribe(path: Path, options, device, compute, job):
             if options["device"] == "cuda_low"
             else max(1, min(4, 12 // options["beam"])),
             without_timestamps=False,
-            chunk_length=17 if lang in ("th", "mixed", "auto") else 25,
+            chunk_length=17 if compact_large or lang in ("th", "mixed", "auto") else 25,
         )
     args = dict(
         task="transcribe",

@@ -51,13 +51,20 @@ def test_error_rates():
     not shutil.which("pwsh") or not models.installed("small"),
     reason="Requires local small and PowerShell 7",
 )
-@pytest.mark.parametrize("model,device", [("small", "auto"), ("turbo", "cuda_low")])
+@pytest.mark.parametrize(
+    "model,device",
+    [
+        ("small", "auto"),
+        ("turbo", "cuda_low"),
+        *([("large-v3", "auto")] if os.getenv("VOICELAB_TEST_LARGE") == "1" else []),
+    ],
+)
 def test_quiet_bilingual_speech(tmp_path, model, device):
-    if device == "cuda_low" and (
+    if model in ("turbo", "large-v3") and (
         not models.installed(model)
         or hardware.choose(hardware.detect(), model, device)[0] != "cuda"
     ):
-        pytest.skip("Requires local Turbo and an available INT8 GPU")
+        pytest.skip(f"Requires local {model} and an available INT8 GPU")
     src = tmp_path / "generated.wav"
     dest = tmp_path / "quiet.wav"
     command = """
@@ -91,7 +98,12 @@ def test_quiet_bilingual_speech(tmp_path, model, device):
         w.setparams((1, 2, 16000, 0, "NONE", ""))
         w.writeframes((signal * 32768).astype("<i2").tobytes())
     with TestClient(app, base_url="http://127.0.0.1", headers={"X-VoiceLab": "1"}) as api:
-        config = dict(model=model, language="mixed", enhancement="compare", device=device)
+        config = dict(
+            model=model,
+            language="auto" if model == "large-v3" else "mixed",
+            enhancement="compare",
+            device=device,
+        )
         result = api.post(
             "/api/import",
             files={"file": (dest.name, dest.read_bytes())},
@@ -106,6 +118,13 @@ def test_quiet_bilingual_speech(tmp_path, model, device):
             assert time.monotonic() < limit
             time.sleep(0.25)
         assert data["job"]["status"] == "completed", data["job"]
+        if model == "large-v3":
+            job = data["job"]
+            print(
+                f"Large-v3 · {job['duration']:.2f} s audio · {job['elapsed']:.2f} s elapsed · {job['note']}"
+            )
+            assert job["options"]["device"] == "auto"
+            assert job["device"] == "cuda" and job["compute"].startswith("int8")
         if device == "cuda_low":
             assert data["job"]["device"] == "cuda"
             assert data["job"]["compute"].startswith("int8")

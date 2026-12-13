@@ -104,6 +104,12 @@ def health():
 @app.get("/api/state")
 def state():
     inventory = models.inventory()
+    hw = app.state.hardware
+    for model in inventory:
+        if model["name"] == "large-v3" and hw["cuda"] and "int8_float16" in hw["cuda_types"]:
+            model["compact"] = dict(
+                free=hw["free"], standard=hardware.LARGE_V3_STANDARD, heavy=hardware.LARGE_V3_HEAVY
+            )
     with engine.connect() as c:
         history = jobs(c)
         prefs = Preferences(**db.preferences(c))
@@ -125,9 +131,14 @@ def state():
         preferences=prefs,
         models=inventory,
         logs=logs,
-        hardware=app.state.hardware,
+        hardware=hw,
         default_device=hardware.choose(
-            app.state.hardware, prefs.defaults.model, prefs.defaults.device
+            hw,
+            prefs.defaults.model,
+            prefs.defaults.device,
+            vad=prefs.defaults.vad,
+            beam=prefs.defaults.beam,
+            words=prefs.defaults.words,
         )[0],
         storage=str(DATA),
         model_dir=str(MODELS),

@@ -86,7 +86,18 @@ export function Models({ state, report, refresh }: Props) {
               items={[
                 ["Download size", bytes(m.size)],
                 ["Local size", bytes(m.local)],
-                ["Estimated memory", bytes(m.memory * 2 ** 20)],
+                [
+                  m.compact ? "General memory estimate" : "Estimated memory",
+                  bytes(m.memory * 2 ** 20),
+                ],
+                ...(m.compact
+                  ? [
+                      [
+                        "Low VRAM · INT8/FP16",
+                        m.compact.standard + " MiB with VAD",
+                      ] as [string, string],
+                    ]
+                  : []),
               ]}
             />
             {m.error && <p className="warn">{m.error}</p>}
@@ -113,6 +124,7 @@ export function Models({ state, report, refresh }: Props) {
 }
 export function Hardware({ state, report, refresh }: Props) {
   const h = state.hardware;
+  const compact = state.models.find((m) => m.name === "large-v3")?.compact;
   const [busy, set] = useState(false);
   async function detect() {
     set(true);
@@ -179,6 +191,33 @@ export function Hardware({ state, report, refresh }: Props) {
               ["Supported compute types", h.cuda_types.join(", ")],
             ]}
           />
+          {compact && (
+            <>
+              <h3 className="mt-4">Large-v3 · INT8/FP16 with VAD</h3>
+              <Rows
+                items={[
+                  [
+                    "Beam 1–5",
+                    compact.standard +
+                      " MiB free · " +
+                      (compact.free >= compact.standard
+                        ? "GPU eligible"
+                        : "CPU"),
+                  ],
+                  [
+                    "Beam 6–10 or word timestamps",
+                    compact.heavy +
+                      " MiB free · " +
+                      (compact.free >= compact.heavy ? "GPU eligible" : "CPU"),
+                  ],
+                ]}
+              />
+              <p>
+                Auto can select Low VRAM mode. VoiceLabs checks free VRAM again
+                when the job starts.
+              </p>
+            </>
+          )}
           {h.reason && <p className="warn">{h.reason}</p>}
         </div>
       </div>
