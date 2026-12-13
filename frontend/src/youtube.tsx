@@ -1,3 +1,4 @@
+import { Diagnostics, Diagnostic, TranscriptFile } from "./provider";
 import { useEffect, useRef, useState } from "react";
 import { useLinkReview } from "./links";
 import {
@@ -100,7 +101,15 @@ export function YouTubeImport({
   const [mode, choose] = useState<Mode>("smart");
   const [preview, show] = useState<Video>();
   const [selected, select] = useState("");
-  const [error, fail] = useState("");
+  const [error, setError] = useState("");
+  const [diagnostic, setDiagnostic] = useState<Diagnostic>();
+  const provider = state.youtube_provider;
+  const blocked = !!provider?.remaining;
+  function fail(e: unknown) {
+    setError(e instanceof Error ? e.message : String(e));
+    setDiagnostic((e as { diagnostic?: Diagnostic })?.diagnostic);
+    if (e) refresh();
+  }
   const [permitted, confirm] = useState(false);
   const alive = useRef(true);
   useEffect(() => {
@@ -154,7 +163,7 @@ export function YouTubeImport({
       );
       show(result);
     } catch (e) {
-      fail((e as Error).message);
+      fail(e);
     } finally {
       busy("");
     }
@@ -189,7 +198,7 @@ export function YouTubeImport({
       );
       if (alive.current) go("queue");
     } catch (e) {
-      fail((e as Error).message);
+      fail(e);
     } finally {
       busy("");
     }
@@ -212,13 +221,25 @@ export function YouTubeImport({
       refresh();
       if (alive.current) go(local ? "queue" : "editor/" + result.id);
     } catch (e) {
-      fail((e as Error).message);
+      fail(e);
     } finally {
       busy("");
     }
   }
   return (
     <div className="stack video-import">
+      <Diagnostics
+        provider={provider}
+        error={
+          blocked
+            ? provider?.diagnostic
+            : (diagnostic ??
+              (provider?.diagnostic?.kind === "rate_limited"
+                ? provider.diagnostic
+                : null))
+        }
+      />
+      <TranscriptFile busy={busy} refresh={refresh} />
       <label>
         YouTube URLs
         <textarea
@@ -303,7 +324,11 @@ export function YouTubeImport({
       </div>
       {!batch && (
         <div className="toolbar">
-          <button className="secondary" disabled={!url.trim()} onClick={check}>
+          <button
+            className="secondary"
+            disabled={blocked || !url.trim()}
+            onClick={check}
+          >
             <Search />
             Preview video
           </button>
@@ -372,7 +397,8 @@ export function YouTubeImport({
                 </label>
               ) : (
                 <p role="status">
-                  No supported Thai or English captions were found.
+                  Captions unavailable · No supported Thai or English tracks
+                  were found.
                 </p>
               )}
               {(!tracks.length ||
@@ -459,18 +485,23 @@ export function YouTubeImport({
           </div>
           <div className="toolbar">
             <p className="grow">Each video gets its own transcript.</p>
-            <button className="primary" disabled={!canQueue} onClick={enqueue}>
+            <button
+              className="primary"
+              disabled={blocked || !canQueue}
+              onClick={enqueue}
+            >
               <ListPlus />
               Add to Queue
             </button>
           </div>
         </>
       )}
-      {error && (
-        <p className="warn" role="alert">
-          {error}
-        </p>
-      )}
+      {error &&
+        !["rate_limited", "cooldown"].includes(diagnostic?.kind || "") && (
+          <p className="warn" role="alert">
+            {error}
+          </p>
+        )}
       {processing && (
         <div role="status" className="stack">
           <div className="toolbar">
@@ -504,7 +535,7 @@ export function YouTubeImport({
           </label>
           <button
             className="primary self-end"
-            disabled={!permitted || !canImport}
+            disabled={blocked || !permitted || !canImport}
             onClick={start}
           >
             {local ? <Download /> : <Captions />}

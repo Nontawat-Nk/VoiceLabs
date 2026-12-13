@@ -1,3 +1,4 @@
+import { TranscriptFile } from "./provider";
 import { useEffect, useState } from "react";
 import { YouTubeImport } from "./youtube";
 import { DownloadList, LinkInput, useLinks } from "./links";
@@ -132,7 +133,8 @@ function Recording({ j }: { j: Job }) {
           {j.has_audio === false ? j.name.replace(/\.json3$/, "") : j.name}
         </h3>
         <p>
-          {clock(j.duration)} · {language(j.language || j.options.language)}
+          {j.ext === ".txt" ? "Untimed text" : clock(j.duration)} ·{" "}
+          {language(j.language || j.options.language)}
           {j.provenance && <> · {sourceLabels[j.provenance.source]}</>}
           <span className="short-date">{date(j.created).split(",")[0]}</span>
         </p>
@@ -161,7 +163,7 @@ export function New({
   const [o, set] = useState(source?.options || state.preferences.defaults);
   const [tab, setTab] = useState(links ? "links" : "files");
   const fromLink = tab === "links";
-  const batch = useLinks();
+  const batch = useLinks(state.youtube_provider, refresh);
   const [processing, busy] = useState("");
   const [errors, show] = useState<string[]>([]);
   if (source && source.has_audio === false)
@@ -277,6 +279,9 @@ export function New({
                   show([]);
                 }}
               />
+            )}
+            {tab === "files" && !files.length && (
+              <TranscriptFile busy={busy} refresh={refresh} />
             )}
             {tab === "files" && files.length > 0 && (
               <section className="panel">
@@ -574,7 +579,12 @@ export function Library({
                     </details>
                   ) : (
                     <p className="diagnostics">
-                      Captions only · Retrieved in {j.elapsed.toFixed(1)} s
+                      {j.provenance
+                        ? "Captions only · Retrieved in " +
+                          j.elapsed.toFixed(1) +
+                          " s"
+                        : "Imported transcript · " +
+                          j.ext.slice(1).toUpperCase()}
                     </p>
                   )}
                   {j.status === "processing" && <Preview job={j} />}

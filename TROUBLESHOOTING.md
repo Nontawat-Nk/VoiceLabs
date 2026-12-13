@@ -25,3 +25,27 @@ If an edit conflicts with another tab, copy the unsaved text first, then reload 
 ## Data and diagnostics
 
 The API is a single-user local service. Any process running under an account with local access may be able to read the files or query the loopback API. Avoid exposing it through remote proxies or port forwarding. Logs and exports can contain sensitive information. Deleting a recording removes the managed copies, jobs and edits, while any exported files and external sources remain. SQLite deletion does not guarantee forensic erasure.
+
+## YouTube diagnostics and settings
+
+**Investigation.** The original incident could not be confirmed as HTTP 429. The local server logs contained only startup information on recheck. Activity and job error records contained no 429 or rate-limit evidence. The old yt-dlp handler matched the digits `429` anywhere in an exception, including a video identifier, or the words “rate limit”. The timed-text client did check the response status. Both paths returned the same message and discarded the underlying evidence. Repeated discovery on preview and import, independent preview requests and built-in retries could also increase traffic. The investigation used simulated responses without contacting YouTube.
+
+**Diagnosis.** Open **Error diagnostics** in **New Transcript → YouTube** or in the failed queue row. For a provider failure the server also logs safe details to `.voicelab.log` while running via the Windows launcher. Review it before restarting. Diagnostic fields include the operation, verified HTTP status when present, exception class, a safe reason, retry delay, attempt and installed yt-dlp version. Raw exception text, signed URLs and response bodies are excluded.
+
+- **Rate limited** requires HTTP 429 from a response or HTTP exception, including an exception wrapped by yt-dlp. A message alone is insufficient.
+- **Cooldown active** stops outbound YouTube requests across previews, captions and audio. The deadline survives a restart in the data folder. Other providers and local Whisper jobs can continue. Items blocked in Queue stay available for manual retry. **Ready to retry** means the local timer has expired. It does not guarantee upstream access.
+- **Captions unavailable** means the selected track is missing or unusable. Check another permitted language or import a local transcript. Smart Auto only falls back to authorized audio when matching captions are missing or empty.
+- **Network error** includes timeouts and temporary service failures. **Video restricted** indicates access was denied or the video requires sign-in. **Provider error** covers other extraction or parsing failures. Check the installed version under **Provider diagnostics**. VoiceLab does not change accounts, use proxies or bypass access requirements.
+
+**Settings.** Edit `.env` and restart when the queue is idle. The default spacing between provider requests is one second, with a minimum three-second wait before a timed-text fetch. The longer applicable delay wins. Cache hits skip these waits.
+
+| Variable | Default | Range |
+| --- | --- | --- |
+| VOICELAB_YT_REQUEST_DELAY | 1 | 0–60 seconds |
+| VOICELAB_YT_SUBTITLE_DELAY | 3 | 0–120 seconds |
+| VOICELAB_YT_COOLDOWN | 120 | 1–3600 seconds |
+| VOICELAB_YT_RETRIES | 1 | 0–2 retries |
+
+Only transient network failures and selected 5xx or 408 responses during metadata and caption retrieval get automatic retries, with exponential delays and jitter. Audio transfers and HTTP 429 never retry automatically. Repeated throttling increases the cooldown with jitter up to one hour. A longer server Retry-After takes priority, in seconds or HTTP-date format. A positive Retry-After on another HTTP error also pauses requests.
+
+**Updating yt-dlp.** The version check compares the installed package to requirements.lock offline. To restore the project version when idle, run `.\stop.ps1`, `.\setup.ps1 -Model none` and `.\start.ps1`. For an intentional upgrade, review the desired release, change the yt-dlp pin in requirements.in and regenerate requirements.lock with the command in its header. Run setup, pytest and the frontend build before restarting.

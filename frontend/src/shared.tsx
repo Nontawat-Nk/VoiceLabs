@@ -1,3 +1,4 @@
+import type { Provider, Diagnostic } from "./provider";
 import { useRef, useState } from "react";
 import {
   Upload,
@@ -56,6 +57,7 @@ export type Provenance = {
 export type Job = {
   provenance: Provenance | null;
   has_audio: boolean;
+  ext: string;
   id: number;
   recording: string;
   name: string;
@@ -84,6 +86,7 @@ export type Model = {
   error: string;
 };
 export type LinkItem = {
+  diagnostic?: Diagnostic;
   id: number;
   line: number;
   provider: string;
@@ -98,6 +101,7 @@ export const pendingDownload = (item: LinkItem) =>
 export type State = {
   jobs: Job[];
   downloads: LinkItem[];
+  youtube_provider?: Provider;
   youtube: { phase: string; received: number; total: number | null } | null;
   preferences: Prefs;
   default_device: string;
@@ -139,7 +143,13 @@ export const unique = (jobs: Job[]) =>
     jobs.find((j) => j.recording === id)!,
   );
 export const language = (key: string) =>
-  ({ en: "English", th: "Thai", mixed: "Thai + English", auto: "Auto" })[key] ||
+  ({
+    und: "Unspecified",
+    en: "English",
+    th: "Thai",
+    mixed: "Thai + English",
+    auto: "Auto",
+  })[key] ||
   key ||
   "—";
 export const bytes = (n: number) =>
@@ -187,10 +197,13 @@ export async function api<T = unknown>(
       );
     }
     const error = await res.json().catch(() => null);
-    throw new Error(
-      typeof error?.detail === "string"
-        ? error.detail
-        : error?.detail?.[0]?.msg || "Request failed (" + res.status + ")",
+    throw Object.assign(
+      new Error(
+        typeof error?.detail === "string"
+          ? error.detail
+          : error?.detail?.[0]?.msg || "Request failed (" + res.status + ")",
+      ),
+      { diagnostic: error?.diagnostic },
     );
   }
   return res.json();

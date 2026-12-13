@@ -3,6 +3,7 @@
 import importlib
 import json
 import time
+from urllib.error import HTTPError
 
 import pytest
 from fastapi.testclient import TestClient
@@ -143,7 +144,7 @@ def test_smart_audio_only_when_authorized_and_missing(worker, monkeypatch):
         identifier = youtube.video_id(link)
         inspected.append(identifier)
         if identifier == IDS[0]:
-            raise ValueError(captions.RATE_LIMIT)
+            raise youtube.ProviderError("network", "Metadata")
         info = metadata(link)
         if identifier == IDS[1]:
             info["subtitles"] = {}
@@ -186,3 +187,32 @@ def test_caption_only_language_and_no_translation(worker, monkeypatch):
     (failed,) = settled(worker)
     assert failed["video"] == IDS[1] and failed["status"] == "failed"
     assert len(chosen) == 1 and chosen[0]["language"] == "en" and not chosen[0]["translated"]
+
+
+def test_cooldown_keeps_batch_retry_manual_and_blocks_fallback(worker, monkeypatch):
+    seen = []
+
+    def discover(link):
+        seen.append(link)
+        return metadata(link)
+
+    def limited(url):
+        raise HTTPError(url, 429, "private", {"Retry-After": "300"}, None)
+
+    monkeypatch.setattr(youtube, "caption_metadata", discover)
+    monkeypatch.setattr(captions, "_fetch", limited)
+    monkeypatch.setattr(models, "installed", lambda name: True)
+    assert submit({**SMART, **AUDIO}, LINKS[:3]).is_success
+    items = settled(worker)
+    assert [item["diagnostic"]["kind"] for item in items] == [
+        "rate_limited",
+        "cooldown",
+        "cooldown",
+    ]
+    assert len(seen) == 1
+    retry = f"/api/import/links/{items[0]['id']}/retry"
+    assert api.post(retry).json()["diagnostic"]["kind"] == "cooldown"
+    youtube.guard.until = 0
+    assert len(seen) == 1
+    assert api.post(retry).is_success
+    assert len(settled(worker)) == 3 and len(seen) == 2

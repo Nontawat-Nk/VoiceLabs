@@ -1446,3 +1446,28 @@ dialog::backdrop,
 .video-import .stack > .check + .check {
   margin-top: 0;
 }
+
+.provider-status summary,
+.transcript-file summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.provider-status {
+  overflow-wrap: anywhere;
+}
+.provider-status details {
+  margin-top: 0.35rem;
+}
+.provider-status p,
+.transcript-file p {
+  margin: 0.5rem 0;
+}
+.transcript-file input {
+  max-width: 100%;
+}
+.transcript-file svg {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 0.35rem;
+}

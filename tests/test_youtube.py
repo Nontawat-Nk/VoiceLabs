@@ -51,6 +51,9 @@ def test_single_video_links():
 
 
 def mock_video(monkeypatch, ext="m4a", **extra):
+    # Replacing the upstream fixture represents expiry of the preceding response.
+    youtube.guard.cache.clear()
+
     def extract(self, url):
         assert url == f"https://www.youtube.com/watch?v={ID}"
         return {
@@ -265,6 +268,10 @@ def test_caption_editor_without_audio(monkeypatch):
         assert api.post(path + "/retry").status_code == 409
         assert api.get(path + "/audio").status_code == 404
         assert api.get(path + "/audio?enhanced=true").status_code == 404
+        youtube.guard.cache.clear()
+        monkeypatch.setattr(
+            youtube, "_extract", lambda *_: pytest.fail("Duplicate metadata request")
+        )
         assert api.post(CAPTIONS, json=body).status_code == 409
         assert api.put(path, json={"version": 0, "changes": {"0": "ทดสอบแก้ไข"}}).is_success
         for fmt in ("txt", "md", "vtt", "srt", "csv", "json"):
@@ -341,6 +348,7 @@ def test_unsafe_and_unavailable_captions(monkeypatch):
     assert api.post(CAPTIONS, json={**body, "track": "https://localhost"}).status_code == 400
     assert not calls
     for expected in ("rate limit", "connection", "No usable"):
+        youtube.guard.until = 0  # Independent attempts after cooldown.
         response = api.post(CAPTIONS, json=body)
         assert response.status_code == 400 and expected in response.text
         assert "secret" not in response.text and youtube.progress() is None
@@ -394,3 +402,27 @@ def test_no_captions_requires_separate_authorized_audio(monkeypatch):
     assert api.post(CAPTIONS, json=dict(url=LINK, track="auto", permitted=True)).status_code == 400
     assert api.post(ENDPOINT, json={**BODY, "permitted": False}).status_code == 400
     assert not calls
+
+
+def test_audio_circuit_breaker_when_downloader_masks_429(monkeypatch):
+    mock_video(monkeypatch)
+    calls = []
+
+    def open_audio(client, request):
+        calls.append(request)
+        return Response(io.BytesIO(), LINK, {"Retry-After": "400"}, status=429)
+
+    def masked(client, path, info):
+        try:
+            client.urlopen(info["url"])
+        except Exception:
+            return False, None
+        pytest.fail("Should stop on 429")
+
+    monkeypatch.setattr(YoutubeDL, "urlopen", open_audio)
+    monkeypatch.setattr(YoutubeDL, "dl", masked)
+    response = api.post(ENDPOINT, json=BODY)
+    assert response.json()["diagnostic"]["status"] == 429
+    assert youtube.guard.status()["remaining"] >= 399
+    assert api.post(DISCOVER, json={"url": LINK}).json()["diagnostic"]["kind"] == "cooldown"
+    assert len(calls) == 1

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -29,6 +30,7 @@ from . import (
     onedrive,
     queue,
     remote_media,
+    transcript_file,
     youtube,
 )
 from .db import engine, jobs, log, rows, segments, sql
@@ -48,6 +50,7 @@ from .schema import (
     YouTubePlan,
 )
 from .signal_tools import enhanced_path
+from .youtube_guard import ProviderError, guard
 
 
 @asynccontextmanager
@@ -88,6 +91,8 @@ async def local_only(request: Request, call_next):
 
 @app.exception_handler(ValueError)
 def invalid(_, exc):
+    if isinstance(exc, ProviderError):
+        return JSONResponse({"detail": str(exc), "diagnostic": exc.diagnostic}, 400)
     return JSONResponse({"detail": str(exc)}, 400)
 
 
@@ -116,6 +121,7 @@ def state():
         jobs=history,
         downloads=app.state.downloads.snapshot(),
         youtube=youtube.progress(),
+        youtube_provider=guard.status(),
         preferences=prefs,
         models=inventory,
         logs=logs,
@@ -184,46 +190,77 @@ def import_captions(request: CaptionImport):
     if not request.permitted:
         raise ValueError("Confirm that you have permission to save these captions.")
     with youtube.importing("Checking caption tracks"):
-        return save_captions(*captions.retrieve(request))
+        return save_captions(*captions.retrieve(request, check_track))
+
+
+def check_track(track):
+    with engine.connect() as c:
+        check_duplicate(c, "youtube:captions:" + track)
+
+
+@app.post("/api/import/transcript")
+def import_transcript(file: UploadFile):
+    name = remote_media.safe_filename(file.filename or "")
+    ext = Path(name).suffix.lower()
+    data = file.file.read(transcript_file.LIMIT + 1)
+    parts = transcript_file.parse(data, ext)
+    digest = "transcript:" + ext + ":" + hashlib.sha256(data).hexdigest()
+    return save_text(
+        name, digest, max(p["end"] for p in parts), parts, {"file": ext}, time.time(), 0, "und"
+    )
 
 
 def save_captions(metadata, parts):
-    rid = uuid.uuid4().hex
     digest = "youtube:captions:" + metadata["id"]
     duration = metadata["duration"] or parts[-1]["end"]
     title = metadata["title"].replace("/", "-").replace("\\", "-")
     name = (remote_media.safe_filename(title[:240]) or "YouTube captions") + ".json3"
+    return save_text(
+        name,
+        digest,
+        duration,
+        parts,
+        {"youtube": metadata},
+        metadata["retrieved"],
+        metadata["elapsed"],
+        metadata["language"],
+    )
+
+
+def save_text(name, digest, duration, parts, origin, created, elapsed, language):
+    rid = uuid.uuid4().hex
     with engine.begin() as c:
         c.exec_driver_sql("BEGIN IMMEDIATE")
         check_duplicate(c, digest)
         sql(
             c,
             """INSERT INTO recordings(id,name,hash,created,duration,size,metadata,ext)
-               VALUES(:rid,:name,:digest,:now,:duration,0,:meta,'.json3')""",
+               VALUES(:rid,:name,:digest,:now,:duration,0,:meta,:ext)""",
             rid=rid,
             name=name,
             digest=digest,
-            now=metadata["retrieved"],
+            now=created,
             duration=duration,
-            meta=json.dumps({"youtube": metadata}),
+            meta=json.dumps(origin),
+            ext=Path(name).suffix.lower(),
         )
         jid = sql(
             c,
             """INSERT INTO jobs(recording,options,status,created,elapsed,position,language)
                VALUES(:rid,:options,'completed',:now,:elapsed,:duration,:language)""",
             rid=rid,
-            options=json.dumps({"language": metadata["language"]}),
-            now=metadata["retrieved"],
-            elapsed=metadata["elapsed"],
+            options=json.dumps({"language": language}),
+            now=created,
+            elapsed=elapsed,
             duration=duration,
-            language=metadata["language"],
+            language=language,
         ).lastrowid
         c.exec_driver_sql(
             """INSERT INTO segments(job,sequence,start,end,original,text,words)
                VALUES(?,?,?,?,?,?,'[]')""",
             [(jid, i, p["start"], p["end"], p["text"], p["text"]) for i, p in enumerate(parts)],
         )
-        log(c, f"Job {jid} imported {len(parts)} YouTube caption segments.")
+        log(c, f"Job {jid} imported {len(parts)} transcript segments.")
     return {"id": jid}
 
 
@@ -257,7 +294,7 @@ def import_queued_video(url, plan):
     with youtube.importing("Checking audio" if local else "Checking caption tracks", wait=True):
         if not local:
             try:
-                return save_captions(*captions.retrieve_batch(url, plan))
+                return save_captions(*captions.retrieve_batch(url, plan, check_track))
             except captions.NoCaptions:
                 if plan.mode != "smart" or not plan.audio_permitted:
                     raise
@@ -339,7 +376,7 @@ def import_recording(name, staged, opts, youtube_metadata=None):
 def check_duplicate(c, digest):
     existing = sql(c, "SELECT name FROM recordings WHERE hash=:hash", hash=digest).scalar()
     if existing:
-        if digest.startswith("youtube:captions:"):
+        if digest.startswith(("youtube:captions:", "transcript:")):
             raise HTTPException(
                 409, f"Already imported as {existing}. Open Transcripts to edit it."
             )
@@ -446,6 +483,10 @@ def export(
         job = get_job(c, jid)
         if job["status"] != "completed":
             raise HTTPException(409, "Wait for completion.")
+        if job["ext"] == ".txt":
+            if fmt in ("srt", "vtt"):
+                raise ValueError("TXT files have no subtitle timestamps.")
+            timestamps = False
         body = render(job, segments(c, jid), fmt, timestamps or fmt in ("srt", "vtt"), original)
         name = quote(Path(job["name"]).stem + "." + fmt)
         return Response(

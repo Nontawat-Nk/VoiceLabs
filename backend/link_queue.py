@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from . import google_drive, onedrive, remote_media, youtube
 from .schema import LinkBatch, YouTubeBatch
+from .youtube_guard import ProviderError, guard
 
 
 def identify(url):
@@ -33,6 +34,7 @@ class Item:
     error: str = ""
     id: int = 0
     mode: str | None = None
+    diagnostic: dict | None = None
 
     def public(self):
         provider, identifier = self.key
@@ -44,6 +46,7 @@ class Item:
             video=identifier if provider == "YouTube" else None,
             status=self.status,
             error=self.error,
+            diagnostic=self.diagnostic,
         )
 
 
@@ -126,7 +129,9 @@ class LinkQueue:
                     for other, _ in self.items.values()
                 ):
                     raise ValueError("This link is already queued.")
-                item.status, item.error = "waiting", ""
+                if item.key[0] == "YouTube":
+                    guard.check()
+                item.status, item.error, item.diagnostic = "waiting", "", None
             del self.items[item_id]
             if retry:
                 self.items[item_id] = item, options
@@ -145,11 +150,16 @@ class LinkQueue:
                     continue
                 item, options = pending
                 item.status = "downloading"
+            diagnostic = None
             try:
+                if item.key[0] == "YouTube":
+                    guard.check()
                 self.importer(item.key[0], item.url, options)
             except HTTPException as exc:
                 status = "skipped" if exc.status_code == 409 else "failed"
                 error = exc.detail
+            except ProviderError as exc:
+                status, error, diagnostic = "failed", str(exc), exc.diagnostic
             except ValueError as exc:
                 status, error = "failed", str(exc)
             except Exception:
@@ -162,7 +172,7 @@ class LinkQueue:
                     del self.items[item.id]
                 continue
             with self.condition:
-                item.status, item.error = status, error
+                item.status, item.error, item.diagnostic = status, error, diagnostic
 
     def stop(self):
         with self.condition:

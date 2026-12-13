@@ -1,3 +1,4 @@
+import { Diagnostics, Diagnostic, Provider } from "./provider";
 import { useEffect, useRef, useState } from "react";
 import {
   CircleCheck,
@@ -51,7 +52,8 @@ export function useLinkReview(text: string) {
   return review?.text === text ? review : { items: [], error: "" };
 }
 
-export function useLinks() {
+export function useLinks(provider: Provider | undefined, refresh: () => void) {
+  const [diagnostic, setDiagnostic] = useState<Diagnostic>();
   const [text, setText] = useState("");
   const { items, error } = useLinkReview(text);
   const [permitted, setPermitted] = useState(false);
@@ -81,6 +83,7 @@ export function useLinks() {
   }
 
   async function previewVideos() {
+    setDiagnostic(undefined);
     const run = ++previewRun.current;
     for (const item of videos) {
       if (run !== previewRun.current) return;
@@ -96,11 +99,22 @@ export function useLinks() {
         setPreviews((prev) => ({ ...prev, [video]: result }));
       } catch (e) {
         setPreviews((prev) => ({ ...prev, [video]: (e as Error).message }));
+        const detail = (e as { diagnostic?: Diagnostic }).diagnostic;
+        setDiagnostic(detail);
+        refresh();
+        if (
+          detail?.kind === "rate_limited" ||
+          detail?.kind === "cooldown" ||
+          detail?.retry_after
+        )
+          break;
       }
     }
     setLoading("");
   }
   return {
+    provider,
+    diagnostic,
     text,
     edit,
     items,
@@ -171,7 +185,11 @@ export function LinkInput({ batch }: { batch: ReturnType<typeof useLinks> }) {
             {videos.some(
               (item) => typeof previews[item.video!] !== "object",
             ) && (
-              <button className="secondary" onClick={batch.previewVideos}>
+              <button
+                className="secondary"
+                disabled={!!batch.provider?.remaining}
+                onClick={batch.previewVideos}
+              >
                 {loading ? (
                   <LoaderCircle className="animate-spin" />
                 ) : (
@@ -185,6 +203,13 @@ export function LinkInput({ batch }: { batch: ReturnType<typeof useLinks> }) {
               </button>
             )}
           </div>
+          {videos.length > 0 &&
+            (batch.diagnostic || !!batch.provider?.remaining) && (
+              <Diagnostics
+                provider={batch.provider}
+                error={batch.diagnostic ?? batch.provider?.diagnostic}
+              />
+            )}
           <div className="link-list">
             {items.map((item) => {
               const preview = item.video && previews[item.video];
@@ -330,7 +355,15 @@ export function DownloadList({
                       local: "Local Transcription",
                     }[item.mode]}
               </strong>
-              {item.error && <p className="warn">{item.error}</p>}
+              {item.diagnostic && (
+                <Diagnostics
+                  provider={state.youtube_provider}
+                  error={item.diagnostic}
+                />
+              )}
+              {item.error && !item.diagnostic && (
+                <p className="warn">{item.error}</p>
+              )}
             </div>
             <span className={"capitalize " + item.status}>
               {item.mode && item.status === "downloading"
@@ -338,7 +371,11 @@ export function DownloadList({
                 : item.status}
             </span>
             {item.status === "failed" && (
-              <button className="plain" onClick={() => update(item, "retry")}>
+              <button
+                className="plain"
+                disabled={!!item.video && !!state.youtube_provider?.remaining}
+                onClick={() => update(item, "retry")}
+              >
                 <RotateCw />
                 Retry
               </button>

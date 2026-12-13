@@ -1,7 +1,6 @@
 """YouTube timed text. Keep signed track URLs inside the provider boundary."""
 
 import hashlib
-import http.client
 import json
 import re
 import time
@@ -10,10 +9,10 @@ from urllib.parse import parse_qs
 from urllib.request import Request
 
 from . import remote_media, youtube
+from .youtube_guard import ProviderError, guard
 
 LIMIT = 8 * 1024**2
 UNAVAILABLE = "This caption track is unavailable. Preview the video again or choose another track."
-RATE_LIMIT = "YouTube rate limit reached. Wait before trying again."
 
 
 def _track(key, item, kind, identifier):
@@ -84,29 +83,32 @@ def inspect(link):
 
 def _fetch(url):
     # NoRedirect refuses all redirects, including ones to another YouTube host.
+    guard.pace(subtitle=True)
     request = Request(url, headers={"Accept-Encoding": "identity"})
     try:
         with remote_media.new_session().open(request, timeout=30) as response:
             if response.status != 200:
-                raise ValueError(RATE_LIMIT if response.status == 429 else UNAVAILABLE)
+                raise HTTPError(url, response.status, "", response.headers, None)
             size = response.headers.get("Content-Length")
             if size and (not re.fullmatch(r"[0-9]{1,12}", size) or int(size) > LIMIT):
-                raise ValueError("Caption response exceeds the 8 MiB limit.")
+                raise ProviderError(
+                    "provider", "Captions", "Caption response exceeds the 8 MiB limit."
+                )
             total = int(size) if size else None
             data = bytearray()
             while chunk := response.read(65536):
                 data.extend(chunk)
                 if len(data) > LIMIT:
-                    raise ValueError("Caption response exceeds the 8 MiB limit.")
+                    raise ProviderError(
+                        "provider", "Captions", "Caption response exceeds the 8 MiB limit."
+                    )
                 youtube._update("Retrieving captions", len(data), total)
             if total is not None and len(data) != total:
-                raise ValueError("Incomplete captions. Retry the import.")
+                raise ProviderError("network", "Captions", "Incomplete captions. Retry the import.")
             return data
     except HTTPError as exc:
         exc.close()
-        raise ValueError(RATE_LIMIT if exc.code == 429 else UNAVAILABLE) from None
-    except (OSError, http.client.HTTPException):
-        raise ValueError("Could not retrieve captions. Check your connection and retry.") from None
+        raise
 
 
 def _overlap(previous, text):
@@ -133,10 +135,12 @@ def normalize(data, duration=None):
     try:
         doc = json.loads(data)
     except (ValueError, RecursionError):
-        raise ValueError("YouTube returned unreadable caption data.") from None
+        raise ProviderError(
+            "provider", "Captions", "YouTube returned unreadable caption data."
+        ) from None
     events = doc.get("events") if isinstance(doc, dict) else None
     if not isinstance(events, list) or len(events) > 100000:
-        raise ValueError(UNAVAILABLE)
+        raise ProviderError("unavailable", "Captions", UNAVAILABLE)
     cues = []
     limit = round((duration or 36000) * 1000)
     for event in events:
@@ -184,11 +188,14 @@ def normalize(data, duration=None):
     return result
 
 
-class NoCaptions(ValueError):
+class NoCaptions(ProviderError):
     """Only a confirmed lack of usable cues can trigger authorized audio fallback."""
 
+    def __init__(self, message):
+        super().__init__("unavailable", "Captions", message)
 
-def retrieve_batch(link, plan):
+
+def retrieve_batch(link, plan, check_track=None):
     started = time.monotonic()
     video, tracks = inspect(link)
     target = video["original_language"]
@@ -200,20 +207,27 @@ def retrieve_batch(link, plan):
         raise NoCaptions("No matching captions. Try a different language or local transcription.")
     video.pop("tracks")
     video.pop("recommended")
-    return _read_tracks(video, choices, started, plan.mode)
+    return _read_tracks(video, choices, started, plan.mode, check_track)
 
 
-def retrieve(request):
+def retrieve(request, check_track=None):
+    # An explicit selection can be checked before even refreshing expired metadata.
+    if check_track:
+        check_track(request.track)
     started = time.monotonic()
     video, tracks = inspect(request.url)
     recommended = video.pop("recommended")
     video.pop("tracks")
     smart = request.mode == "smart"
     if smart and request.track != recommended:
-        raise ValueError("Original captions changed or are unavailable. Preview the video again.")
+        raise ProviderError(
+            "unavailable",
+            "Captions",
+            "Original captions changed or are unavailable. Preview the video again.",
+        )
     selected = next((t for t in tracks if t["id"] == request.track), None)
     if not selected:
-        raise ValueError(UNAVAILABLE)
+        raise ProviderError("unavailable", "Captions", UNAVAILABLE)
     choices = [selected]
     if smart and selected["source"] == "manual":
         choices.extend(
@@ -221,19 +235,31 @@ def retrieve(request):
             for t in tracks
             if t["source"] == "automatic" and t["language"] == selected["language"]
         )
-    return _read_tracks(video, choices, started, request.mode)
+    return _read_tracks(video, choices, started, request.mode, check_track, request.track)
 
 
-def _read_tracks(video, choices, started, mode):
+def _read_tracks(video, choices, started, mode, check_track, checked=None):
     for track in choices:
+        if check_track and track["id"] != checked:
+            check_track(track["id"])
         youtube._update("Retrieving captions")
-        data = _fetch(track["url"])
-        youtube._update("Preparing transcript", len(data), len(data))
-        if not data.strip():
-            continue
-        parts = normalize(data, video["duration"])
+        key = ("captions", video["video_id"], track["language"], track["id"])
+        try:
+            parts = guard.cached(
+                key, 1800, lambda: guard.run("Captions", lambda: _read(track, video["duration"]))
+            )
+        except ProviderError as error:
+            if error.diagnostic["status"] in (403, 404, 410):
+                guard.cache.pop(("video", video["video_id"]), None)
+            raise
         if parts:
             metadata = {**video, **{k: v for k, v in track.items() if k != "url"}}
             metadata.update(method=mode, retrieved=time.time(), elapsed=time.monotonic() - started)
             return metadata, parts
     raise NoCaptions("No usable timed captions. Choose another track or local transcription.")
+
+
+def _read(track, duration):
+    data = _fetch(track["url"])
+    youtube._update("Preparing transcript", len(data), len(data))
+    return normalize(data, duration) if data.strip() else []

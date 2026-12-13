@@ -101,6 +101,7 @@ function App() {
     return () => window.removeEventListener("hashchange", change);
   }, []);
   const busy =
+    !!state?.youtube_provider?.remaining ||
     !!state?.youtube ||
     state?.downloads.some(pendingDownload) ||
     state?.jobs.some(pending) ||

@@ -85,7 +85,7 @@ def jobs(c, job=None):
     for item in data:
         item["name"] = repair_filename(item["name"])
         item["options"] = json.loads(item["options"])
-        item["has_audio"] = item["ext"] != ".json3"
+        item["has_audio"] = item["ext"] not in (".json3", ".txt", ".srt", ".vtt")
         if item["status"] == "processing":
             item["elapsed"] = max(0, time.time() - item["started"])
         origin = item.pop("youtube")

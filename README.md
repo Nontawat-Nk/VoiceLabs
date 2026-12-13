@@ -45,9 +45,14 @@ In **New Transcript → YouTube**, paste one video link per line. Two or more no
 
 The importer checks videos in input order. Each successful import creates a separate transcript. One failed link does not stop the others. **Queue → Link imports** shows line numbers, video IDs and status. Retry a failure with the same settings, or remove it and submit a new selection to change modes or permissions. Waiting links can be removed. The in-memory link list survives closing the tab but clears on server restart. Saved transcripts and queued local transcription jobs persist.
 
+### Import an existing transcript
+
+In **New Transcript → Local files** or **YouTube**, expand **Import a transcript file**. Select a UTF-8 TXT, SRT or WebVTT file up to 8 MiB and 100,000 lines or cues. The editor opens locally without a model or network request, including during a YouTube cooldown. SRT and VTT retain cue times. TXT uses one segment per nonblank line and supports untimed TXT, Markdown, JSON and CSV exports.
+
 ### YouTube limits
 
-- Discovery and retrieval need an internet connection. The server requests metadata again on import to check the selected track and avoid persisting signed links. Video IDs and canonical source URLs are stored locally. Sharing parameters are discarded.
+- Preview, discovery and import share a five-minute metadata cache per video. Parsed captions are cached for 30 minutes per video, language and track. The shared cache holds up to 32 entries in memory. Signed links stay in memory. Saved transcripts retain the video ID and canonical source URL locally.
+- YouTube requests are serialized. A confirmed HTTP 429 stops new requests, including queued videos. Open **Error diagnostics** to inspect the stage, HTTP status, exception and retry delay. Wait for **Ready to retry** and retry the affected item manually. See [YouTube diagnostics and settings](TROUBLESHOOTING.md#youtube-diagnostics-and-settings).
 - Only Thai and English JSON3 timed text on YouTube’s HTTPS timed-text endpoint is supported. The limit is 8 MiB and 100,000 events per track, with a maximum video length of 10 hours when known. Unsupported, missing and invalid cues are skipped. The picker groups variants by language, source type and translation source language. Importing the same track twice is blocked to protect existing edits.
 - Language and translation labels depend on provider metadata. The app uses original audio and original caption markers or a single unambiguous language hint. It cannot verify the accuracy of subtitles or identify translations uploaded as manual captions. Timestamps are cue-level. Overlap removal is heuristic and may merge intentional repeated words.
 - Restricted videos, sign-in, redirects on caption downloads and access-control workarounds are unsupported. A video that plays in your browser may still have unavailable tracks. If YouTube rate-limits requests, wait and retry later. Network errors do not trigger an audio download.

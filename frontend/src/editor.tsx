@@ -74,6 +74,7 @@ export function Editor({ id, report }: { id: number; report: Report }) {
 
 function Transcript({ data, report }: { data: Detail; report: Report }) {
   const { job: j, metadata: meta } = data;
+  const untimed = j.ext === ".txt";
   const [focus, concentrate] = useState(false);
   const [analysis, inspect] = useState(false);
   const exporting = useRef<HTMLDialogElement>(null);
@@ -83,7 +84,7 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
   const [q, search] = useState(""),
     [original, setOriginal] = useState(false);
   const [format, fmt] = useState("txt"),
-    [timed, timestamps] = useState(true);
+    [timed, timestamps] = useState(!untimed);
   const [status, setStatus] = useState("Saved");
   const tracks = useRef<(HTMLAudioElement | null)[]>([]);
   const stopAt = useRef<number | null>(null);
@@ -270,7 +271,8 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
       <div>
         <h1>{j.name.replace(/\.[^.]+$/, "") || j.name}</h1>
         <p className="mt-2">
-          {date(j.created)} · {language(j.language)} · {clock(j.duration)}
+          {date(j.created)} · {language(j.language)} ·{" "}
+          {untimed ? "Untimed text" : clock(j.duration)}
         </p>
       </div>
       {origin && !focus && (
@@ -492,16 +494,18 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
             value={format}
             onChange={(e) => fmt(e.target.value)}
           >
-            {["txt", "md", "json", "srt", "vtt", "csv"].map((f) => (
-              <option key={f} value={f}>
-                {f.toUpperCase()}
-              </option>
-            ))}
+            {["txt", "md", "json", "srt", "vtt", "csv"]
+              .filter((f) => !untimed || !["srt", "vtt"].includes(f))
+              .map((f) => (
+                <option key={f} value={f}>
+                  {f.toUpperCase()}
+                </option>
+              ))}
           </select>
           <label className="check">
             <input
               type="checkbox"
-              disabled={subs}
+              disabled={subs || untimed}
               checked={timed || subs}
               onChange={(e) => timestamps(e.target.checked)}
             />
@@ -625,11 +629,15 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
               className="mono"
               disabled={!hasAudio}
               title={
-                hasAudio ? "Seek to segment" : "Timestamp · no local audio"
+                untimed
+                  ? "Line number"
+                  : hasAudio
+                    ? "Seek to segment"
+                    : "Timestamp · no local audio"
               }
               onClick={() => seek(s.start)}
             >
-              {clock(s.start)}
+              {untimed ? "#" + (s.sequence + 1) : clock(s.start)}
             </button>
             <div>
               <textarea
