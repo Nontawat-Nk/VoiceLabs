@@ -21,6 +21,8 @@ import {
   OptionsForm,
   Empty,
   date,
+  clock,
+  completed,
 } from "./shared";
 
 type Props = { state: State; report: Report; refresh: () => void };
@@ -45,7 +47,7 @@ export function Models({ state, report, refresh }: Props) {
   return (
     <>
       <Title
-        title="Model manager"
+        title="AI Models"
         sub="Downloads use Hugging Face. Installed models run offline."
       />
       <div className="model-grid">
@@ -65,6 +67,21 @@ export function Models({ state, report, refresh }: Props) {
                 <p>{m.downloaded === null ? "Not installed" : "Downloading"}</p>
               )}
             </div>
+            <p>
+              {
+                (
+                  {
+                    tiny: "Fastest for quick drafts.",
+                    base: "Lightweight for short recordings.",
+                    small: "A balance of speed and accuracy.",
+                    medium: "More detail for complex speech.",
+                    turbo:
+                      "Optimized for faster transcription on capable hardware.",
+                    "large-v3": "Full-size model for detailed transcription.",
+                  } as Record<string, string>
+                )[m.name]
+              }
+            </p>
             <Rows
               items={[
                 ["Download size", bytes(m.size)],
@@ -129,7 +146,7 @@ export function Hardware({ state, report, refresh }: Props) {
             {h.recommended} · {h.device.toUpperCase()} · {h.compute}
           </p>
           <p className="mt-2">
-            VoiceLab checks available memory before each job and retries on CPU
+            VoiceLabs checks available memory before each job and retries on CPU
             if CUDA fails.
           </p>
         </div>
@@ -168,7 +185,14 @@ export function Hardware({ state, report, refresh }: Props) {
     </>
   );
 }
-export function Settings({ state, report, refresh }: Props) {
+export function Settings({
+  state,
+  report,
+  refresh,
+  storage,
+  theme,
+  setTheme,
+}: Props & { storage: boolean; theme: string; setTheme: (v: string) => void }) {
   const [prefs, set] = useState(state.preferences);
   async function save() {
     try {
@@ -181,55 +205,76 @@ export function Settings({ state, report, refresh }: Props) {
   }
   return (
     <>
-      <Title title="Settings" sub="Manage defaults and local data retention." />
+      <Title
+        title={storage ? "Storage" : "General"}
+        sub={
+          storage
+            ? "Manage local files and retention."
+            : "Personalize your workspace and transcription defaults."
+        }
+      />
       <div className="stack">
-        <section className="panel pad">
-          <h2>Transcription defaults</h2>
-          <OptionsForm
-            options={prefs.defaults}
-            set={(defaults) => set({ ...prefs, defaults })}
-            models={state.models}
-          />
-        </section>
-        <section className="panel pad stack">
-          <h2>Local storage</h2>
-          <p className="path">
-            {state.storage} · {bytes(state.usage)} used
-          </p>
-          <p>
-            Set VOICELAB_DATA in .env and restart to change folders. Existing
-            files stay in their original folder.
-          </p>
-          <div className="fields">
-            {(["log_days", "revision_days"] as const).map((k) => (
-              <label key={k}>
-                {k === "log_days" ? "Activity log" : "Edit revisions"} (days)
-                <input
-                  type="number"
-                  min="0"
-                  max="3650"
-                  value={prefs[k]}
-                  onChange={(e) => set({ ...prefs, [k]: +e.target.value })}
-                />
-              </label>
-            ))}
-          </div>
-          <p>
-            Older entries are cleared on save and startup. Use 0 to keep them
-            indefinitely. Recordings and current transcripts stay until you
-            confirm deletion.
-          </p>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={prefs.delete_history}
-              onChange={(e) =>
-                set({ ...prefs, delete_history: e.target.checked })
-              }
-            />
-            Remove job log entries when deleting a recording
-          </label>
-        </section>
+        {!storage ? (
+          <>
+            <label className="appearance">
+              Appearance
+              <select value={theme} onChange={(e) => setTheme(e.target.value)}>
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+            <section className="panel pad">
+              <h2>Transcription defaults</h2>
+              <OptionsForm
+                options={prefs.defaults}
+                set={(defaults) => set({ ...prefs, defaults })}
+                models={state.models}
+              />
+            </section>
+          </>
+        ) : (
+          <section className="panel pad stack">
+            <h2>Local storage</h2>
+            <p className="path">
+              {state.storage} · {bytes(state.usage)} used · {bytes(state.disk)}{" "}
+              drive capacity
+            </p>
+            <p>
+              Set VOICELAB_DATA in .env and restart to change folders. Existing
+              files stay in their original folder.
+            </p>
+            <div className="fields">
+              {(["log_days", "revision_days"] as const).map((k) => (
+                <label key={k}>
+                  {k === "log_days" ? "Activity log" : "Edit revisions"} (days)
+                  <input
+                    type="number"
+                    min="0"
+                    max="3650"
+                    value={prefs[k]}
+                    onChange={(e) => set({ ...prefs, [k]: +e.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+            <p>
+              Older entries are cleared on save and startup. Use 0 to keep them
+              indefinitely. Recordings and current transcripts stay until you
+              confirm deletion.
+            </p>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={prefs.delete_history}
+                onChange={(e) =>
+                  set({ ...prefs, delete_history: e.target.checked })
+                }
+              />
+              Remove job log entries when deleting a recording
+            </label>
+          </section>
+        )}
         <button className="primary self-end" onClick={save}>
           <Save />
           Save settings
@@ -239,12 +284,34 @@ export function Settings({ state, report, refresh }: Props) {
   );
 }
 export function ActivityLog({ state }: { state: State }) {
+  const done = state.jobs.filter(completed);
+  const elapsed = done.reduce((sum, j) => sum + j.elapsed, 0);
+  const duration = done.reduce((sum, j) => sum + j.duration, 0);
   return (
     <>
       <Title
         title="Activity log"
         sub="The 100 most recent events on this computer."
       />
+      <details className="mb-5">
+        <summary>Processing statistics</summary>
+        <Rows
+          items={[
+            ["Default device", state.default_device.toUpperCase()],
+            [
+              "Total processing time",
+              clock(
+                state.jobs.reduce((sum, j) => sum + j.elapsed, 0),
+                true,
+              ),
+            ],
+            [
+              "Average speed for completed jobs",
+              elapsed ? (duration / elapsed).toFixed(2) + "×" : "—",
+            ],
+          ]}
+        />
+      </details>
       <div className="panel">
         {!state.logs.length ? (
           <Empty
@@ -267,11 +334,11 @@ export function ActivityLog({ state }: { state: State }) {
 export function About({ state }: { state: State }) {
   return (
     <>
-      <Title title="About VoiceLab" sub="Local Audio Intelligence" />
+      <Title title="About VoiceLabs" sub="Local Audio Intelligence" />
       <div className="panel pad stack">
         <h2>
           <img src="/mark.svg" width={30} alt="" />
-          VoiceLab v{state.version}
+          VoiceLabs v{state.version}
         </h2>
         <p>
           Transcribe voice memos, review speech alongside the audio, and export

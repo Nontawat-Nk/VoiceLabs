@@ -11,6 +11,7 @@ os.environ.update(
     DO_NOT_TRACK="1",
     OTEL_SDK_DISABLED="true",
     TOKENIZERS_PARALLELISM="false",
+    YTDLP_NO_PLUGINS="1",
 )
 DATA = (ROOT / os.getenv("VOICELAB_DATA", "data")).resolve()
 MODELS = (ROOT / os.getenv("VOICELAB_MODELS", str(DATA / "models"))).resolve()

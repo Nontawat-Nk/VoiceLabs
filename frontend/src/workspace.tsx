@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
+import { DownloadList, LinkInput, useLinks } from "./links";
 import {
   Plus,
   ArrowRight,
   AudioLines,
-  Clock3,
-  CircleCheck,
+  Ellipsis,
   ListMusic,
   FileAudio2,
   X,
@@ -13,11 +13,10 @@ import {
   Search,
   ChevronRight,
   SlidersHorizontal,
-  Cpu,
   Activity,
   Play,
-  ArrowUpRight,
   LoaderCircle,
+  Link2,
 } from "lucide-react";
 import {
   State,
@@ -28,6 +27,7 @@ import {
   unique,
   completed,
   pending,
+  pendingDownload,
   clock,
   bytes,
   language,
@@ -36,7 +36,6 @@ import {
   Drop,
   Empty,
   Badge,
-  Rows,
   OptionsForm,
 } from "./shared";
 
@@ -54,115 +53,63 @@ export function Overview({
 }) {
   const jobs = state.jobs,
     recs = unique(jobs).sort((a, b) => b.imported - a.imported);
-  const done = jobs.filter(completed),
-    elapsed = sum(done, "elapsed");
-  const stats = [
-    { name: "Recordings", value: recs.length, icon: AudioLines, color: "cyan" },
-    {
-      name: "Audio duration",
-      value: clock(sum(recs, "duration"), true),
-      icon: Clock3,
-      color: "purple",
-    },
-    {
-      name: "Transcribed",
-      value: unique(done).length,
-      icon: CircleCheck,
-      color: "green",
-    },
-    {
-      name: "Pending jobs",
-      value: jobs.filter(pending).length,
-      icon: ListMusic,
-      color: "amber",
-    },
-  ];
-  const active = jobs.find((j) => j.status === "processing");
-  const opt = active?.options || state.preferences.defaults;
-  const ready = state.models.find((m) => m.name === opt.model)?.ready;
-  const device = active?.device || state.default_device;
+  const active =
+    jobs.find((j) => j.status === "processing") || jobs.find(pending);
+  const waiting = state.downloads.filter(pendingDownload).length;
   return (
-    <>
-      <Title title="Overview" sub="Your local transcription workspace.">
-        <button className="primary" onClick={() => go("new")}>
-          <Plus />
-          New transcription
-        </button>
-      </Title>
-      <div className="stats">
-        {stats.map((s) => (
-          <div key={s.name} className={"panel stat " + s.color}>
-            <div className="stat-icon">
-              <s.icon size={21} />
-            </div>
-            <div>
-              <p>{s.name}</p>
-              <strong>{s.value}</strong>
-            </div>
-          </div>
-        ))}
+    <div className="home">
+      <div className="hero">
+        <h1>
+          Turn your voice into words<span>.</span>
+        </h1>
+        <p>Capture ideas. Transcribe anything. Keep it private.</p>
       </div>
-      <Drop add={add} />
-      <div className="columns">
-        <section className="panel">
-          <header>
-            <h2>Recent recordings</h2>
-            <a href="#recordings">
-              View all <ArrowRight size={15} />
-            </a>
-          </header>
-          {!recs.length ? (
-            <Empty
-              icon={FileAudio2}
-              title="No recordings yet"
-              sub="Import an audio file to see it here."
-            />
-          ) : (
-            recs.slice(0, 5).map((j) => <Recording key={j.id} j={j} />)
+      <Drop add={add} home />
+      {(active || waiting > 0) && (
+        <a className="now" href="#queue">
+          <LoaderCircle className="animate-spin" />
+          <span className="truncate">
+            {active ? active.name : waiting + " pending downloads"}
+          </span>
+          {active && (
+            <>
+              <progress
+                aria-label="Transcription progress"
+                max={active.duration}
+                value={active.position}
+              />
+              <Badge status={active.status} />
+            </>
           )}
-        </section>
-        <section className="panel engine">
-          <header>
-            <h2>Transcription engine</h2>
-            <a aria-label="Hardware diagnostics" href="#hardware">
-              <ArrowUpRight size={18} />
-            </a>
-          </header>
-          <div className="engine-main">
-            <span className="chip-icon">
-              <Cpu size={21} />
-            </span>
-            <div>
-              <strong>Faster Whisper</strong>
-              <p>
-                {active
-                  ? "Processing"
-                  : ready
-                    ? "Ready to transcribe"
-                    : "Download required"}
-              </p>
-            </div>
-            <i className={ready ? "dot" : "dot warn"} />
-          </div>
-          <Rows
-            items={[
-              [
-                active ? "Active model" : "Default model",
-                <a href="#models">{opt.model}</a>,
-              ],
-              ["Device", device === "cuda" ? "GPU · CUDA" : "CPU"],
-              ["Processing time", clock(sum(jobs, "elapsed"), true)],
-              [
-                "Avg. speed",
-                elapsed
-                  ? (sum(done, "duration") / elapsed).toFixed(2) + "×"
-                  : "—",
-              ],
-            ]}
+          <ArrowRight />
+        </a>
+      )}
+      <section className="recent">
+        <header>
+          <h2>Recent recordings</h2>
+          <a href="#recordings">
+            View all <ArrowRight size={16} />
+          </a>
+        </header>
+        {recs.length ? (
+          recs.slice(0, 5).map((j) => <Recording key={j.id} j={j} />)
+        ) : (
+          <Empty
+            icon={FileAudio2}
+            title="No recordings yet"
+            sub="Your recordings will appear here after import."
           />
-        </section>
-      </div>
-    </>
+        )}
+      </section>
+      {!!recs.length && (
+        <a className="activity" href="#activity">
+          <Activity size={16} />
+          Activity · {recs.length} recordings ·{" "}
+          {clock(sum(recs, "duration"), true)} audio ·{" "}
+          {jobs.filter(completed).length} transcripts
+        </a>
+      )}
+    </div>
   );
 }
 
@@ -173,17 +120,15 @@ function Recording({ j }: { j: Job }) {
         <AudioLines size={20} />
       </span>
       <div className="grow min-w-0">
-        <h3 className="truncate">{j.name}</h3>
+        <h3 className="truncate" title={j.name}>
+          {j.name}
+        </h3>
         <p>
-          {date(j.created)} · {clock(j.duration)} · {j.options.model}
-          {j.options.enhancement === "compare"
-            ? " · A/B"
-            : j.options.enhancement === "analyze"
-              ? " · Analyzed"
-              : ""}
+          {clock(j.duration)} · {language(j.language || j.options.language)}
+          <span className="short-date">{date(j.created).split(",")[0]}</span>
         </p>
       </div>
-      <span className="lang">{language(j.language || j.options.language)}</span>
+      <span className="created">{date(j.created)}</span>
       <Badge status={j.status} />
       <ChevronRight size={16} />
     </button>
@@ -197,13 +142,18 @@ export function New({
   report,
   refresh,
   source,
-}: { files: File[]; setFiles: (f: File[]) => void; source?: Job } & Props) {
+  links,
+}: {
+  files: File[];
+  setFiles: (f: File[]) => void;
+  source?: Job;
+  links: boolean;
+} & Props) {
   const [o, set] = useState(source?.options || state.preferences.defaults);
-  const [input, setInput] = useState("file");
-  const [link, setLink] = useState("");
+  const [fromLink, setFromLink] = useState(links);
+  const batch = useLinks();
   const [processing, busy] = useState("");
   const [errors, show] = useState<string[]>([]);
-  const fromLink = !source && input === "onedrive";
   async function start() {
     let ok = 0;
     const failed: File[] = [],
@@ -215,9 +165,16 @@ export function New({
         await api("jobs/" + source.id + "/retry", "POST", o);
         ok++;
       } else if (fromLink) {
-        busy("Downloading recording…");
-        await api("import/onedrive", "POST", { url: link.trim(), options: o });
-        setLink("");
+        if (!batch.submission) return;
+        busy("Queuing links…");
+        const { links, permitted, count } = batch.submission;
+        const { added } = await api<{ added: number }>("import/links", "POST", {
+          links,
+          options: o,
+          permitted,
+        });
+        if (added < count)
+          report(added + " added. Other links are already in the queue.");
       } else
         for (const [i, file] of files.entries()) {
           busy("Importing " + (i + 1) + " of " + files.length);
@@ -246,10 +203,13 @@ export function New({
   return (
     <>
       <Title
-        title="New transcription"
+        title="New Transcript"
         sub="Transcribe on this computer in the original spoken language."
       />
-      <fieldset disabled={!!processing} className="stack">
+      <fieldset disabled={!!processing} className="stack workflow">
+        <h2>
+          <b>1</b>Import recording
+        </h2>
         {source ? (
           <section className="panel pad">
             <h3>{source.name}</h3>
@@ -257,46 +217,33 @@ export function New({
           </section>
         ) : (
           <>
-            <section className="panel pad">
-              <label>
-                Recording source
-                <select
-                  value={input}
-                  onChange={(event) => {
-                    setInput(event.target.value);
-                    show([]);
-                  }}
-                >
-                  <option value="file">Local files</option>
-                  <option value="onedrive">Teams recording link</option>
-                </select>
-              </label>
-              {fromLink && (
-                <div className="mt-4">
-                  <label>
-                    OneDrive or SharePoint link
-                    <input
-                      type="url"
-                      value={link}
-                      maxLength={8192}
-                      autoComplete="off"
-                      spellCheck={false}
-                      aria-describedby="onedrive-help"
-                      onChange={(event) => {
-                        setLink(event.target.value);
-                        show([]);
-                      }}
-                    />
-                  </label>
-                  <p id="onedrive-help">
-                    Paste the recording’s sharing link. VoiceLab downloads the
-                    MP4 and processes it on this computer. If the link requires
-                    Microsoft sign-in, download the video in your browser and
-                    select Local files.
-                  </p>
-                </div>
-              )}
-            </section>
+            <div
+              className="source-picker"
+              role="group"
+              aria-label="Recording source"
+            >
+              <button
+                aria-pressed={!fromLink}
+                onClick={() => {
+                  setFromLink(false);
+                  show([]);
+                }}
+              >
+                <FileAudio2 />
+                Local files
+              </button>
+              <button
+                aria-pressed={fromLink}
+                onClick={() => {
+                  setFromLink(true);
+                  show([]);
+                }}
+              >
+                <Link2 />
+                Paste links
+              </button>
+            </div>
+            {fromLink && <LinkInput batch={batch} />}
             {!fromLink && (
               <Drop
                 add={(next) => {
@@ -313,7 +260,7 @@ export function New({
                     <span className="grow truncate">{f.name}</span>
                     <p>{bytes(f.size)}</p>
                     <button
-                      aria-label="Remove"
+                      aria-label={"Remove " + f.name}
                       className="icon"
                       onClick={() => setFiles(files.filter((_, n) => i !== n))}
                     >
@@ -332,23 +279,31 @@ export function New({
         ))}
         <section className="panel pad">
           <h2>
-            <SlidersHorizontal />
-            Transcription settings
+            <b>2</b>Configure transcription
           </h2>
           <OptionsForm options={o} set={set} models={state.models} />
         </section>
-        <div className="flex justify-end">
+        <div className="toolbar">
+          <h2 className="grow">
+            <b>3</b>Start transcription
+          </h2>
           <button
             className="primary"
             disabled={
-              (!source && (fromLink ? !link.trim() : !files.length)) ||
+              (!source && (fromLink ? !batch.submission : !files.length)) ||
               !state.models.find((m) => m.name === o.model)?.ready
             }
             onClick={start}
           >
             {processing ? <LoaderCircle className="animate-spin" /> : <Play />}
             {processing ||
-              (fromLink ? "Download and queue" : "Start transcription")}
+              (fromLink
+                ? !batch.ready.length
+                  ? "Queue links"
+                  : batch.ready.length === 1
+                    ? "Queue 1 link"
+                    : "Queue " + batch.ready.length + " links"
+                : "Start transcription")}
           </button>
         </div>
       </fieldset>
@@ -398,6 +353,7 @@ export function Library({
   queue = false,
   editor = false,
 }: Props & { queue?: boolean; editor?: boolean }) {
+  const [compact, density] = useState(false);
   const [q, search] = useState("");
   const [filter, setFilter] = useState("all");
   const all = queue
@@ -420,7 +376,7 @@ export function Library({
           !confirm(
             "Delete “" +
               j.name +
-              "” and all its jobs, edits and transcripts from VoiceLab? The source file outside VoiceLab will be kept.",
+              "” and all its jobs, edits and transcripts from VoiceLabs? The source file outside VoiceLabs will be kept.",
           )
         )
           return;
@@ -429,6 +385,13 @@ export function Library({
           "DELETE",
         );
       } else await api("jobs/" + j.id + "/" + op, "POST");
+      report(
+        op === "delete"
+          ? "Recording deleted."
+          : op === "cancel"
+            ? "Cancellation requested."
+            : "Retry queued.",
+      );
       refresh();
     } catch (e) {
       report((e as Error).message);
@@ -438,11 +401,7 @@ export function Library({
     <>
       <Title
         title={
-          queue
-            ? "Processing queue"
-            : editor
-              ? "Transcript workspace"
-              : "Recordings"
+          queue ? "Processing queue" : editor ? "Transcripts" : "Recordings"
         }
         sub={
           queue
@@ -452,20 +411,33 @@ export function Library({
               : "Audio and transcript history on this computer."
         }
       >
-        <button className="primary" onClick={() => go("new")}>
+        <button className="primary mobile" onClick={() => go("new")}>
           <Plus />
-          New transcription
+          New Transcript
         </button>
       </Title>
+      {queue && (
+        <DownloadList state={state} refresh={refresh} report={report} />
+      )}
       <div className="toolbar">
         <div className="search">
           <Search />
           <input
             value={q}
+            aria-label="Find by filename"
             placeholder="Find by filename"
             onChange={(e) => search(e.target.value)}
           />
         </div>
+        <button
+          className="icon"
+          aria-label="Compact rows"
+          aria-pressed={compact}
+          title="Compact rows"
+          onClick={() => density(!compact)}
+        >
+          <ListMusic />
+        </button>
         {!editor && (
           <select
             aria-label="Job status"
@@ -487,7 +459,7 @@ export function Library({
           </select>
         )}
       </div>
-      <section className="panel">
+      <section className={compact ? "library compact" : "library"}>
         {!list.length ? (
           <Empty
             icon={queue ? Activity : FileAudio2}
@@ -495,7 +467,9 @@ export function Library({
               all.length
                 ? "No results"
                 : queue
-                  ? "Queue is empty"
+                  ? state.downloads.some(pendingDownload)
+                    ? "Waiting for recordings"
+                    : "Queue is empty"
                   : editor
                     ? "No completed transcripts"
                     : "No recordings yet"
@@ -503,7 +477,9 @@ export function Library({
             sub={
               all.length
                 ? "Try a different search."
-                : "Import a recording to get started."
+                : queue && state.downloads.some(pendingDownload)
+                  ? "Imported recordings will appear here."
+                  : "Import a recording to get started."
             }
           />
         ) : (
@@ -514,74 +490,87 @@ export function Library({
                 <>
                   {pending(j) && (
                     <div className="progress">
-                      <progress max={j.duration} value={j.position} />
+                      <progress
+                        aria-label={"Progress for " + j.name}
+                        max={j.duration}
+                        value={j.position}
+                      />
                       <span>
                         {Math.floor((100 * j.position) / j.duration)}%
                       </span>
                     </div>
                   )}
-                  <div className="metrics">
-                    <span>Job #{j.id}</span>
-                    <span>{j.options.model}</span>
-                    <span>
-                      {j.device?.toUpperCase() || j.options.device} {j.compute}
-                    </span>
-                    <span>Time {clock(j.elapsed)}</span>
-                    <span>
-                      Speed{" "}
-                      {j.elapsed
-                        ? (j.position / j.elapsed).toFixed(2) + "×"
-                        : "—"}
-                    </span>
-                    <span>
-                      RTF{" "}
-                      {j.position ? (j.elapsed / j.position).toFixed(3) : "—"}
-                    </span>
-                    <span>
-                      Language {language(j.language || j.options.language)}
-                    </span>
-                  </div>
+                  <details className="diagnostics">
+                    <summary>Job details</summary>
+                    <div className="metrics">
+                      <span>Job #{j.id}</span>
+                      <span>{j.options.model}</span>
+                      <span>
+                        {j.device?.toUpperCase() || j.options.device}{" "}
+                        {j.compute}
+                      </span>
+                      <span>Time {clock(j.elapsed)}</span>
+                      <span>
+                        Speed{" "}
+                        {j.elapsed
+                          ? (j.position / j.elapsed).toFixed(2) + "×"
+                          : "—"}
+                      </span>
+                      <span>
+                        RTF{" "}
+                        {j.position ? (j.elapsed / j.position).toFixed(3) : "—"}
+                      </span>
+                      <span>
+                        Language {language(j.language || j.options.language)}
+                      </span>
+                    </div>
+                  </details>
                   {j.status === "processing" && <Preview job={j} />}
                   {(j.error || j.note) && (
                     <p className="warn mx-5">{j.error || j.note}</p>
                   )}
                 </>
               )}
-              <div className="actions">
-                {pending(j) ? (
-                  <button onClick={() => action(j, "cancel")}>
-                    <X />
-                    Cancel
-                  </button>
-                ) : (
-                  <>
-                    {completed(j) ? (
-                      <button onClick={() => open(j)}>
-                        Open transcript
-                        <ArrowRight />
-                      </button>
-                    ) : (
-                      <button onClick={() => action(j, "retry")}>
-                        <RotateCw />
-                        Retry
-                      </button>
-                    )}
-                    <button onClick={() => go("new/" + j.id)}>
-                      <SlidersHorizontal />
-                      Run again
+              <details className="row-actions">
+                <summary aria-label={"Actions for " + j.name} title="Actions">
+                  <Ellipsis />
+                </summary>
+                <div className="actions">
+                  {pending(j) ? (
+                    <button onClick={() => action(j, "cancel")}>
+                      <X />
+                      Cancel
                     </button>
-                    {!queue && !editor && (
-                      <button
-                        className="danger"
-                        onClick={() => action(j, "delete")}
-                      >
-                        <Trash2 />
-                        Delete
+                  ) : (
+                    <>
+                      {completed(j) ? (
+                        <button onClick={() => open(j)}>
+                          Open transcript
+                          <ArrowRight />
+                        </button>
+                      ) : (
+                        <button onClick={() => action(j, "retry")}>
+                          <RotateCw />
+                          Retry
+                        </button>
+                      )}
+                      <button onClick={() => go("new/" + j.id)}>
+                        <SlidersHorizontal />
+                        Run again
                       </button>
-                    )}
-                  </>
-                )}
-              </div>
+                      {!queue && !editor && (
+                        <button
+                          className="danger"
+                          onClick={() => action(j, "delete")}
+                        >
+                          <Trash2 />
+                          Delete
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </details>
             </div>
           ))
         )}

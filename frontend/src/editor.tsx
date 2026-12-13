@@ -12,8 +12,12 @@ import {
   ChevronLeft,
   CheckCheck,
   LocateFixed,
+  Maximize2,
+  Minimize2,
+  X,
+  Activity,
 } from "lucide-react";
-import { api, clock, language, Job, Report, Empty } from "./shared";
+import { api, date, clock, language, Job, Report, Empty } from "./shared";
 import {
   Alternatives,
   NewComparison,
@@ -47,12 +51,22 @@ export function Editor({ id, report }: { id: number; report: Report }) {
       .then(set)
       .catch((e) => fail(e.message));
   }, [id]);
-  if (!data) return <p>{error || "Loading transcript…"}</p>;
+  if (!data)
+    return error ? (
+      <p role="alert">{error}</p>
+    ) : (
+      <div role="status" className="skeleton">
+        Loading transcript…
+      </div>
+    );
   return <Transcript data={data} report={report} />;
 }
 
 function Transcript({ data, report }: { data: Detail; report: Report }) {
   const { job: j, metadata: meta } = data;
+  const [focus, concentrate] = useState(false);
+  const [analysis, inspect] = useState(false);
+  const exporting = useRef<HTMLDialogElement>(null);
   const [parts, setParts] = useState(data.segments);
   const [playing, play] = useState(false),
     [time, tick] = useState(0);
@@ -168,19 +182,25 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
     return original ? s.original : s.text;
   }
   const subs = ["srt", "vtt"].includes(format);
+  const reviewing = analysis && !focus;
   const visible = parts.filter((p) => {
     const c = p.comparison;
-    if (filter === "retry" && !c?.retry) return false;
-    if (filter === "changed" && (!c?.retry || c.retry.text === p.original))
+    if (reviewing && filter === "retry" && !c?.retry) return false;
+    if (
+      reviewing &&
+      filter === "changed" &&
+      (!c?.retry || c.retry.text === p.original)
+    )
       return false;
     if (
+      reviewing &&
       filter === "review" &&
       !(c && (!c.source || c.source.uncertain || c.retry?.metrics?.uncertain))
     )
       return false;
     return (
       !q ||
-      [text(p), c?.retry?.text].some((t) =>
+      [text(p), reviewing ? c?.retry?.text : undefined].some((t) =>
         t?.toLowerCase().includes(q.toLowerCase()),
       )
     );
@@ -196,17 +216,49 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
     );
   }
   return (
-    <div className="stack">
-      <a href="#editor" className="inline-flex gap-1 items-center self-start">
-        <ChevronLeft size={15} />
-        All transcripts
-      </a>
+    <article className={"document stack " + (focus ? "focused" : "")}>
+      <div className="toolbar doc-head">
+        <a href="#editor">
+          <ChevronLeft size={16} />
+          All transcripts
+        </a>
+        <div className="grow" />
+        <span role="status" className="plain" title="Autosave enabled">
+          {status === "Save failed" ? (
+            <button className="warn" onClick={flush}>
+              Retry save
+            </button>
+          ) : (
+            <>
+              <CheckCheck />
+              {status}
+            </>
+          )}
+        </span>
+        <button
+          className="icon"
+          title={focus ? "Exit Focus Mode" : "Focus Mode"}
+          aria-label="Focus Mode"
+          aria-pressed={focus}
+          onClick={() => {
+            concentrate(!focus);
+            window.scrollTo(0, 0);
+          }}
+        >
+          {focus ? <Minimize2 /> : <Maximize2 />}
+        </button>
+        <button
+          className="primary"
+          onClick={() => exporting.current?.showModal()}
+        >
+          <Download />
+          Export
+        </button>
+      </div>
       <div>
-        <h1>{j.name}</h1>
+        <h1>{j.name.replace(/\.[^.]+$/, "") || j.name}</h1>
         <p className="mt-2">
-          {meta.codec.toUpperCase()} · {meta.rate} Hz · {meta.channels} ch ·{" "}
-          {language(j.language)} · {j.options.model} · {j.device?.toUpperCase()}{" "}
-          / {j.compute}
+          {date(j.created)} · {language(j.language)} · {clock(j.duration)}
         </p>
       </div>
       <section className="panel pad player">
@@ -259,6 +311,7 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
         <div className="toolbar">
           <button
             className="icon"
+            title="Back 5 seconds"
             aria-label="Back 5 seconds"
             onClick={() => seek(time - 5)}
           >
@@ -267,12 +320,19 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
           <button
             className="primary"
             aria-label={playing ? "Pause" : "Play"}
-            onClick={() => (playing ? audio().pause() : audio().play())}
+            onClick={() =>
+              playing
+                ? audio().pause()
+                : audio()
+                    .play()
+                    .catch(() => report("Unable to play this audio."))
+            }
           >
             {playing ? <Pause /> : <Play />}
           </button>
           <button
             className="icon"
+            title="Forward 5 seconds"
             aria-label="Forward 5 seconds"
             onClick={() => seek(time + 5)}
           >
@@ -281,16 +341,6 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
           <span className="mono grow">
             {clock(time)} / {clock(j.duration)}
           </span>
-          {compare && (
-            <div className="takes" role="group" aria-label="Playback source">
-              <button aria-pressed={!enhanced} onClick={() => audition(false)}>
-                A · Original
-              </button>
-              <button aria-pressed={enhanced} onClick={() => audition(true)}>
-                B · Enhanced
-              </button>
-            </div>
-          )}
           <button
             className="icon"
             aria-label="Find current segment"
@@ -314,99 +364,134 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
           </select>
         </div>
       </section>
-      {!!windows.length && (
-        <Quality
-          windows={windows}
-          duration={j.duration}
-          time={time}
-          seek={seek}
-          compare={compare}
-        />
+      {!focus && (
+        <div className="inspection">
+          <div className="toolbar">
+            <button
+              className="plain"
+              aria-expanded={analysis}
+              onClick={() => inspect(!analysis)}
+            >
+              <Activity />
+              Audio analysis
+            </button>
+            {compare && (
+              <div className="takes" role="group" aria-label="Playback source">
+                <button
+                  aria-pressed={!enhanced}
+                  onClick={() => audition(false)}
+                >
+                  A · Original
+                </button>
+                <button aria-pressed={enhanced} onClick={() => audition(true)}>
+                  B · Enhanced
+                </button>
+              </div>
+            )}
+          </div>
+          {analysis && (
+            <div className="stack mt-4">
+              <p>
+                {meta.codec.toUpperCase()} · {meta.rate} Hz · {meta.channels} ch
+                · {j.options.model} · {j.device?.toUpperCase()} / {j.compute}
+              </p>
+              {!!windows.length && (
+                <Quality
+                  windows={windows}
+                  duration={j.duration}
+                  time={time}
+                  seek={seek}
+                  compare={compare}
+                />
+              )}
+              {!compare && (
+                <NewComparison
+                  job={j}
+                  report={report}
+                  disabled={status !== "Saved"}
+                />
+              )}
+              {!!windows.length && (
+                <p>
+                  Review scores and available alternatives below each paragraph.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
       )}
-      {!compare && (
-        <NewComparison job={j} report={report} disabled={status !== "Saved"} />
-      )}
-      <section className="panel pad toolbar">
-        <h2 className="grow">Export {original ? "original" : "transcript"}</h2>
-        <select
-          aria-label="Export format"
-          value={format}
-          onChange={(e) => fmt(e.target.value)}
-        >
-          {["txt", "md", "json", "srt", "vtt", "csv"].map((f) => (
-            <option key={f} value={f}>
-              {f.toUpperCase()}
-            </option>
-          ))}
-        </select>
-        <label className="check">
-          <input
-            type="checkbox"
-            disabled={subs}
-            checked={timed || subs}
-            onChange={(e) => timestamps(e.target.checked)}
-          />
-          Timestamps
-        </label>
-        <button
-          className="primary"
-          disabled={status !== "Saved"}
-          onClick={() => {
-            location.href =
-              "/api/" +
-              uri +
-              "/export/" +
-              format +
-              "?timestamps=" +
-              (timed || subs) +
-              "&original=" +
-              original;
-          }}
-        >
-          <Download />
-          Export
-        </button>
-      </section>
-      <section className="panel">
-        <header>
-          <h2>Transcript</h2>
+      <dialog aria-label="Export options" ref={exporting}>
+        <div className="stack pad">
           <button
-            onClick={flush}
-            className={"plain " + (status === "Save failed" ? "warn" : "")}
+            className="icon self-end"
+            aria-label="Close"
+            onClick={() => exporting.current?.close()}
           >
-            <CheckCheck />
-            {status}
+            <X />
           </button>
-        </header>
-        <div className="toolbar pad">
+          <h2 className="grow">
+            Export {original ? "original" : "transcript"}
+          </h2>
+          <select
+            aria-label="Export format"
+            value={format}
+            onChange={(e) => fmt(e.target.value)}
+          >
+            {["txt", "md", "json", "srt", "vtt", "csv"].map((f) => (
+              <option key={f} value={f}>
+                {f.toUpperCase()}
+              </option>
+            ))}
+          </select>
+          <label className="check">
+            <input
+              type="checkbox"
+              disabled={subs}
+              checked={timed || subs}
+              onChange={(e) => timestamps(e.target.checked)}
+            />
+            Timestamps
+          </label>
+          <button
+            className="primary"
+            disabled={status !== "Saved"}
+            onClick={() => {
+              exporting.current?.close();
+              location.href =
+                "/api/" +
+                uri +
+                "/export/" +
+                format +
+                "?timestamps=" +
+                (timed || subs) +
+                "&original=" +
+                original;
+            }}
+          >
+            <Download />
+            Export
+          </button>
+        </div>
+      </dialog>
+      <section className="paper">
+        <div className="toolbar tools">
+          <div className="tabs">
+            <button aria-pressed={!original} onClick={() => setOriginal(false)}>
+              Transcript
+            </button>
+            <button aria-pressed={original} onClick={() => setOriginal(true)}>
+              Original
+            </button>
+          </div>
           <div className="search">
             <Search />
             <input
+              aria-label="Search transcript"
               placeholder="Search transcript"
               value={q}
               onChange={(e) => search(e.target.value)}
             />
           </div>
-          {!!windows.length && (
-            <select
-              aria-label="Review segments"
-              value={filter}
-              onChange={(e) => review(e.target.value)}
-            >
-              <option value="all">All segments</option>
-              {compare && <option value="retry">Retried segments</option>}
-              {compare && <option value="changed">Different results</option>}
-              <option value="review">Needs review</option>
-            </select>
-          )}
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={original}
-              onChange={(e) => setOriginal(e.target.checked)}
-            />
-            Original
-          </label>
           <button
             className="icon"
             title="Undo"
@@ -441,11 +526,32 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
             Copy
           </button>
         </div>
+        {reviewing && (
+          <div className="review">
+            {" "}
+            {!!windows.length && (
+              <select
+                aria-label="Review segments"
+                value={filter}
+                onChange={(e) => review(e.target.value)}
+              >
+                <option value="all">All segments</option>
+                {compare && <option value="retry">Retried segments</option>}
+                {compare && <option value="changed">Different results</option>}
+                <option value="review">Needs review</option>
+              </select>
+            )}
+          </div>
+        )}
         {!visible.length && (
           <Empty
-            title={q || filter !== "all" ? "No matches" : "No speech detected"}
+            title={
+              q || (reviewing && filter !== "all")
+                ? "No matches"
+                : "No speech detected"
+            }
             sub={
-              q || filter !== "all"
+              q || (reviewing && filter !== "all")
                 ? "Try a different filter or search."
                 : "Run again with different voice detection settings."
             }
@@ -458,15 +564,21 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
               "segment " + (time >= s.start && time < s.end ? "current" : "")
             }
             key={s.sequence}
-            onClick={() => seek(s.start)}
           >
-            <button className="mono">{clock(s.start, true)}</button>
+            <button
+              className="mono"
+              title="Seek to segment"
+              onClick={() => seek(s.start)}
+            >
+              {clock(s.start)}
+            </button>
             <div>
               <textarea
+                lang={/[ก-๛]/.test(text(s)) ? "th" : "en"}
                 aria-label={"Segment " + (s.sequence + 1)}
                 rows={1}
                 value={text(s)}
-                placeholder={s.original ? "" : "No speech recognized in A"}
+                placeholder={s.original ? "" : "No speech recognized"}
                 readOnly={original}
                 onBlur={() => void flush()}
                 onChange={(e) => change(s.sequence, e.target.value)}
@@ -481,7 +593,7 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
                   }
                 }}
               />
-              {s.comparison && (
+              {reviewing && s.comparison && (
                 <Alternatives
                   comparison={s.comparison}
                   source={s.original}
@@ -493,7 +605,7 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
                   apply={(value) => change(s.sequence, value)}
                 />
               )}
-              {s.words.length > 0 && (
+              {reviewing && s.words.length > 0 && (
                 <details onClick={(e) => e.stopPropagation()}>
                   <summary>Original word timestamps</summary>
                   {s.words.map((w, i) => (
@@ -511,6 +623,6 @@ function Transcript({ data, report }: { data: Detail; report: Report }) {
           </div>
         ))}
       </section>
-    </div>
+    </article>
   );
 }

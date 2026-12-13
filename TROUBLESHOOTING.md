@@ -10,7 +10,7 @@ If startup fails, check `.voicelab.log` and `Get-NetTCPConnection -LocalPort 187
 
 ## Models and runtime
 
-Initial installation, model downloads and importing a Teams recording by link require a connection. Use **Model manager** to retry an interrupted model download. This starts it again. A failed integrity check means the bytes or revision differ from the pinned catalog. Check the network and available space. Delete and reinstall a model if files have been manually modified. A model counts as installed when all local files have the expected sizes. Downloaded files are also hash checked.
+Initial installation, model downloads and importing recordings by link require a connection. Use **Model manager** to retry an interrupted model download. This starts it again. A failed integrity check means the bytes or revision differ from the pinned catalog. Check the network and available space. Delete and reinstall a model if files have been manually modified. A model counts as installed when all local files have the expected sizes. Downloaded files are also hash checked.
 
 Open **Hardware diagnostics** and refresh. The first NVIDIA device is checked with nvidia-smi and CTranslate2. A driver reporting CUDA does not ensure the inference DLLs will load. Missing or incompatible CUDA libraries, out-of-memory errors or native worker failures can cause a CPU retry. Check **Processing queue** for the reason. For Windows DLL issues check the Microsoft Visual C++ x64 runtime and the CUDA runtime required by the installed CTranslate2 build. CPU mode needs no CUDA libraries. Close GPU-heavy apps, reduce beam size or use a smaller model before retrying. CPU fallback can be considerably slower.
 

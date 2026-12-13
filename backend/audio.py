@@ -18,6 +18,7 @@ FORMATS = {
     "aac": "aac",
     "flac": "flac",
     "ogg": "ogg",
+    "webm": "matroska",
 }
 
 
@@ -28,7 +29,7 @@ def copy_source(source, filename):
 def stage_source(chunks, filename):
     ext = Path(filename).suffix.lower()[1:]
     if ext not in FORMATS:
-        raise ValueError("Choose an M4A, MP3, WAV, AAC, FLAC, OGG, MP4 or MOV file.")
+        raise ValueError("Choose an M4A, MP3, WAV, AAC, FLAC, OGG, MP4, MOV or WebM file.")
     digest = hashlib.sha256()
     tmp = tempfile.NamedTemporaryFile(dir=AUDIO, delete=False, suffix="." + ext)
     try:

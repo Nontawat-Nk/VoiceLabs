@@ -14,10 +14,33 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import AUDIO, DATA, MODELS, ROOT, audio, db, hardware, models, onedrive, queue
+from . import (
+    AUDIO,
+    DATA,
+    MODELS,
+    ROOT,
+    audio,
+    db,
+    google_drive,
+    hardware,
+    link_queue,
+    models,
+    onedrive,
+    queue,
+    youtube,
+)
 from .db import engine, jobs, log, rows, segments, sql
 from .export import render
-from .schema import Edit, LinkImport, Options, Preferences
+from .schema import (
+    Edit,
+    LinkBatch,
+    LinkImport,
+    LinkList,
+    LinkPreview,
+    Options,
+    Preferences,
+    YouTubeImport,
+)
 from .signal_tools import enhanced_path
 
 
@@ -26,8 +49,13 @@ async def lifespan(app):
     db.migrate()
     app.state.hardware = hardware.detect()
     worker = queue.start()
-    yield
-    queue.stop(worker)
+    app.state.downloads = link_queue.LinkQueue(import_queued_link)
+    app.state.downloads.worker.start()
+    try:
+        yield
+    finally:
+        app.state.downloads.stop()
+        queue.stop(worker)
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -80,6 +108,8 @@ def state():
                 pass
     return dict(
         jobs=history,
+        downloads=app.state.downloads.snapshot(),
+        youtube=youtube.progress(),
         preferences=prefs,
         models=inventory,
         logs=logs,
@@ -125,10 +155,61 @@ def upload(file: UploadFile, options: str = Form(...)):
 
 @app.post("/api/import/onedrive")
 def import_onedrive(request: LinkImport):
+    return import_link(request, onedrive.download)
+
+
+@app.post("/api/import/google-drive")
+def import_google_drive(request: LinkImport):
+    return import_link(request, google_drive.download)
+
+
+@app.post("/api/import/youtube/preview")
+def preview_youtube(request: LinkPreview):
+    return youtube.preview(request.url)
+
+
+@app.post("/api/import/youtube")
+def import_youtube(request: YouTubeImport):
+    if not request.permitted:
+        raise ValueError("Confirm that you have permission to download this audio.")
+    with youtube.importing():
+        return import_link(request, youtube.download)
+
+
+def import_link(request, download):
     if not models.installed(request.options.model):
         raise ValueError("Download the selected model in Model Manager first.")
-    name, staged = onedrive.download(request.url)
+    name, staged = download(request.url)
     return import_recording(name, staged, request.options.model_dump())
+
+
+def import_queued_link(provider, url, options):
+    request = LinkImport(url=url, options=options)
+    if provider == "YouTube":
+        # Permission was checked for the entire batch before accepting any links.
+        with youtube.importing():
+            return import_link(request, youtube.download)
+    if provider == "Google Drive":
+        return import_google_drive(request)
+    return import_onedrive(request)
+
+
+@app.post("/api/import/links/check")
+def check_links(request: LinkList):
+    return [item.public() for item in link_queue.inspect_links(request.links)]
+
+
+@app.post("/api/import/links")
+def queue_links(request: LinkBatch):
+    if not models.installed(request.options.model):
+        raise ValueError("Download the selected model in Model Manager first.")
+    return {"added": app.state.downloads.submit(request)}
+
+
+@app.post("/api/import/links/{item_id}/{action}")
+def update_link(item_id: int, action: Literal["retry", "remove"]):
+    app.state.downloads.change(item_id, retry=action == "retry")
+    return {"ok": True}
 
 
 def import_recording(name, staged, opts):

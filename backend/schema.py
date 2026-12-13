@@ -18,9 +18,25 @@ class Options(BaseModel):
     hints: str = Field("", max_length=500)
 
 
-class LinkImport(BaseModel):
+class LinkPreview(BaseModel):
     url: str
+
+
+class LinkImport(LinkPreview):
     options: Options
+
+
+class YouTubeImport(LinkImport):
+    permitted: bool = Field(strict=True)
+
+
+class LinkList(BaseModel):
+    links: list[str] = Field(min_length=1)
+
+
+class LinkBatch(LinkList):
+    options: Options
+    permitted: bool = Field(default=False, strict=True)
 
 
 class Preferences(BaseModel):

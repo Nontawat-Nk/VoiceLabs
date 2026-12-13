@@ -3,8 +3,8 @@
   display: flex;
   align-items: center;
   gap: 20px;
-  border: 1px solid #244155;
-  background: #0c2031;
+  border: 1px solid var(--line);
+  background: var(--surface);
   border-radius: 10px;
   padding: 15px 18px;
   margin-top: 18px;
@@ -25,8 +25,8 @@
 }
 .takes {
   display: flex;
-  background: #0b1421;
-  border: 1px solid #2a384e;
+  background: var(--canvas);
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 3px;
   gap: 3px;
@@ -39,8 +39,8 @@
   border-radius: 5px;
 }
 .takes button[aria-pressed="true"] {
-  color: var(--cyan);
-  background: #12374a;
+  color: var(--accent);
+  background: var(--tint);
 }
 .signal-nav,
 .signal-key,
@@ -73,7 +73,7 @@
   margin: 0;
 }
 .signal-track:focus-within {
-  outline: 1px solid var(--cyan);
+  outline: 1px solid var(--accent);
   outline-offset: 4px;
 }
 .signal-track i {
@@ -132,14 +132,14 @@
 .alternatives {
   margin: 6px 10px 10px;
   border-radius: 9px;
-  border: 1px solid #263b50;
-  background: #0d1828;
+  border: 1px solid var(--line);
+  background: var(--surface);
   overflow: hidden;
   font-size: 13px;
 }
 .alt-title {
   font-weight: 540;
-  color: #a3b8cf;
+  color: var(--muted);
   padding: 10px 15px;
   font-size: 12px;
 }
@@ -149,11 +149,11 @@
   gap: 12px;
   align-items: center;
   padding: 11px 13px;
-  border-top: 1px solid #233247;
+  border-top: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
 .take .plain {
-  color: var(--cyan);
+  color: var(--accent);
   justify-content: flex-start;
 }
 .take .plain:last-child {

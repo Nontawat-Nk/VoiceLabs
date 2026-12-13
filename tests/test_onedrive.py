@@ -6,7 +6,7 @@ from urllib.error import HTTPError
 import av
 from fastapi.testclient import TestClient
 
-from backend import AUDIO, models, onedrive
+from backend import AUDIO, models, remote_media
 from backend.app import app
 
 LINK = "https://1drv.ms/v/s!test"
@@ -39,7 +39,7 @@ def fake_download(monkeypatch, response, redirect=TARGET):
                 raise HTTPError(LINK, 302, "Found", headers, io.BytesIO())
             return response
 
-    monkeypatch.setattr(onedrive, "build_opener", lambda *args: FakeOpener())
+    monkeypatch.setattr(remote_media, "new_session", FakeOpener)
     return urls
 
 

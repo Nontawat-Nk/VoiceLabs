@@ -15,19 +15,23 @@ Run `.\setup.ps1 -Model none` to defer model downloads or choose tiny, base, sma
 
 ## Use
 
-1. Share an iPhone Voice Memo to Files, then copy the M4A to Windows. Drop it on Overview, or choose one or more M4A, MP3, WAV, AAC, FLAC, OGG, MP4 or MOV files. VoiceLab copies each source, checks for duplicates and creates mono playback audio.
+1. Share an iPhone Voice Memo to Files, then copy the M4A to Windows. Drop it on Overview, or choose one or more M4A, MP3, WAV, AAC, FLAC, OGG, MP4, MOV or WebM files. VoiceLab copies each source, checks for duplicates and creates mono playback audio.
 2. Choose an installed model, device and language. Auto detection chooses the main language. Mixed mode asks Whisper to detect language per window. A short prompt in the main spoken language can help with specialist vocabulary. Optional word timing is preserved in JSON. Click **Start transcription**.
 3. Watch **Processing queue** for the most recent segments, device, compute type, progress and speed. Speed is audio seconds per processing second. Real-time factor (RTF) is the inverse. GPU requests fall back to CPU when memory or runtime support is insufficient. Jobs are serial. Retry or **Run again** creates a separate transcript from the same recording.
 4. Open **Transcript workspace** to view any completed run. Click a segment to seek, choose playback speed, or click the target icon to locate the current segment. Search, edit, undo or redo and wait for **Saved**. Original switches to the unchanged machine output. Review names, dates, figures and repeated phrases against the audio.
 5. Export TXT, Markdown, JSON, CSV, SRT or WebVTT. Subtitles always include timings. Other formats can omit them. Copy and export include the whole selected transcript, even when a search filter is active.
 
-## Import a Teams recording
+## Queue recordings from links
 
-1. In Teams, open the recording and copy its OneDrive or SharePoint sharing link.
-2. In VoiceLab, open **New transcription**, select **Teams recording link** under **Recording source**, and paste the link.
-3. Choose the transcription settings and click **Download and queue**. When the MP4 finishes downloading, it enters the same queue as a local import. The downloaded video and extracted audio stay in VoiceLab's local storage. The sharing link is used for the download and is not saved with the job.
+1. Open **New transcription → Paste links**. Paste one HTTPS link per line. You can mix YouTube videos, Google Drive files and Teams MP4 recordings shared through OneDrive or SharePoint. Each link must allow downloading without sign-in.
+2. Review the line numbers and selection count. VoiceLab checks link formats locally and skips invalid or repeated entries. Edit the text or remove a row with **×**. For YouTube, use **Preview videos** to check titles and audio details, then confirm your permission to download the audio. A watch link with a playlist parameter selects only the linked video.
+3. Choose the settings for the batch and click **Queue**. In **Processing queue**, downloads run in order. Each successful import creates a transcription job. You can remove waiting links and retry failed downloads individually. A failed link does not stop later items.
 
-The link must allow downloading without Microsoft sign-in. For a recording that requires your work or school account, download the MP4 in your signed-in browser if your organization permits it, then select **Local files**. The link import supports MP4s up to 4 GiB.
+The server holds pending links in memory, so the browser tab can close while downloads continue. Stopping the server clears pending links. Downloaded recordings and queued transcription jobs stay in local storage. For files requiring sign-in, download them through your browser if permitted and choose **Local files**.
+
+VoiceLab uses yt-dlp with Node.js to request an M4A or WebM audio track without signing in. It accepts one download at a time, up to 4 GiB and 10 hours. Live broadcasts, upcoming videos, playlist-only links and recordings requiring sign-in are unsupported. Some publicly viewable videos may lack a downloadable audio track. The imported audio and transcript are stored locally.
+
+For an existing installation, stop VoiceLab and run `.\setup.ps1 -Model none` to install the pinned YouTube dependencies and rebuild the interface. Start VoiceLab again with `.\start.ps1`.
 
 ## Sharing GPU memory
 
