@@ -1,14 +1,14 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  LayoutDashboard,
-  SquarePlus,
-  FolderClosed,
+  House,
+  Plus,
+  AudioLines,
   FileText,
   ListMusic,
   Boxes,
   Cpu,
-  Settings2,
+  SettingsIcon,
   Activity,
   Info,
   HardDrive,
@@ -17,30 +17,53 @@ import {
   ShieldCheck,
   X,
   Menu,
-  CircleHelp,
+  Sun,
+  Moon,
+  Monitor,
 } from "lucide-react";
-import { State, api, go, bytes, pending, pendingDownload } from "./shared";
+import { State, api, go, pending, pendingDownload } from "./shared";
 import { Overview, New, Library } from "./workspace";
 import { Models, Hardware, Settings, About, ActivityLog } from "./system";
 import { Editor } from "./editor";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
+import "@fontsource-variable/noto-sans-thai";
 import "./style.css";
 import "./signal.css";
 
 const pages = [
-  ["overview", "Overview", LayoutDashboard],
-  ["new", "New transcription", SquarePlus],
-  ["recordings", "Recordings", FolderClosed],
-  ["editor", "Transcript workspace", FileText],
-  ["queue", "Processing queue", ListMusic],
-  ["models", "Model manager", Boxes],
-  ["hardware", "Hardware diagnostics", Cpu],
-  ["settings", "Settings", Settings2],
-  ["activity", "Activity log", Activity],
+  ["overview", "Home", House],
+  ["new", "New Transcript", Plus],
+  ["recordings", "Recordings", AudioLines],
+  ["editor", "Transcripts", FileText],
+  ["queue", "Queue", ListMusic],
+  ["settings", "General", SettingsIcon],
+  ["models", "AI Models", Boxes],
+  ["hardware", "Hardware", Cpu],
+  ["storage", "Storage", HardDrive],
+  ["activity", "Activity", Activity],
   ["about", "About", Info],
 ] as const;
+const themes = [
+  ["dark", Moon],
+  ["light", Sun],
+  ["system", Monitor],
+] as const;
 function App() {
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem("voicelab.theme") || "dark",
+  );
+  useLayoutEffect(() => {
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    function apply() {
+      document.documentElement.dataset.theme =
+        theme === "system" ? (media.matches ? "dark" : "light") : theme;
+    }
+    apply();
+    localStorage.setItem("voicelab.theme", theme);
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [theme]);
   const [state, set] = useState<State>();
   const [hash, route] = useState(location.hash);
   const [files, setFiles] = useState<File[]>([]);
@@ -78,6 +101,7 @@ function App() {
     return () => window.removeEventListener("hashchange", change);
   }, []);
   const busy =
+    !!state?.youtube_provider?.remaining ||
     !!state?.youtube ||
     state?.downloads.some(pendingDownload) ||
     state?.jobs.some(pending) ||
@@ -86,15 +110,36 @@ function App() {
     const id = setInterval(refresh, busy ? 1100 : 5500);
     return () => clearInterval(id);
   }, [busy]);
+  const opener = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    document.querySelector<HTMLElement>("aside a")?.focus();
+    const desktop = matchMedia("(min-width:961px)");
+    function close() {
+      toggle(false);
+      requestAnimationFrame(() => opener.current?.focus());
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key === "Escape") close();
+    }
+    desktop.addEventListener("change", close);
+    window.addEventListener("keydown", escape);
+    return () => {
+      desktop.removeEventListener("change", close);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [menu]);
   if (!state)
     return (
-      <div className="loading">
-        <img width={44} src="/mark.svg" />
-        {offline ? "Waiting for the local server…" : "Opening VoiceLab…"}
+      <div className="loading" role="status">
+        <img width={44} alt="" src="/mark.svg" />
+        <div className="skeleton" />
+        {offline ? "Waiting for the local server…" : "Opening VoiceLabs…"}
       </div>
     );
   const [key, id] = hash.slice(1).split("/");
   const [page, label] = pages.find(([k]) => k === key) || pages[0];
+  const inSettings = pages.slice(5).some(([k]) => page === k);
   const props = { state, report, refresh };
   const count =
     state.jobs.filter(pending).length +
@@ -119,6 +164,7 @@ function App() {
           <New
             key={hash}
             {...props}
+            links={id === "links"}
             files={files}
             setFiles={setFiles}
             source={state!.jobs.find((j) => j.id === +id)}
@@ -138,8 +184,17 @@ function App() {
         return <Models {...props} />;
       case "hardware":
         return <Hardware {...props} />;
+      case "storage":
       case "settings":
-        return <Settings {...props} />;
+        return (
+          <Settings
+            key={page}
+            storage={page === "storage"}
+            theme={theme}
+            setTheme={setTheme}
+            {...props}
+          />
+        );
       case "activity":
         return <ActivityLog {...props} />;
       case "about":
@@ -157,105 +212,136 @@ function App() {
           aria-label="Close menu"
         />
       )}
-      <aside>
-        <a className="brand" href="#overview">
-          <img src="/mark.svg" width={34} alt="" />
-          VoiceLab
+      <aside
+        onClick={(e) => {
+          if ((e.target as Element).closest("a")) toggle(false);
+        }}
+      >
+        <a className="brand" href="#overview" aria-label="VoiceLabs Home">
+          <img src="/mark.svg" width={36} alt="" />
+          <span>
+            VoiceLabs<small>Private workspace</small>
+          </span>
         </a>
-        <nav>
-          {["Workspace", "System"].map((group, n) => (
-            <div key={group}>
-              <h4>{group}</h4>
-              {pages.slice(n * 5, n * 5 + 5).map(([k, title, Icon]) => (
-                <a
-                  key={k}
-                  href={"#" + k}
-                  title={title}
-                  onClick={() => toggle(false)}
-                  className={page === k ? "selected" : ""}
-                >
-                  <Icon />
-                  {title}
-                  {k === "queue" && count > 0 && <b>{count}</b>}
-                </a>
-              ))}
-            </div>
-          ))}
+        <a
+          className="primary create"
+          href="#new"
+          aria-label="New Transcript"
+          title="New Transcript"
+        >
+          <Plus />
+          <span>New Transcript</span>
+        </a>
+        <nav aria-label="Workspace">
+          {pages
+            .slice(0, 5)
+            .filter(([k]) => k !== "new")
+            .map(([k, title, Icon]) => (
+              <a
+                key={k}
+                href={"#" + k}
+                title={title}
+                aria-label={title}
+                aria-current={page === k ? "page" : undefined}
+              >
+                <Icon />
+                <span>{title}</span>
+                {k === "queue" && count > 0 && <b>{count}</b>}
+              </a>
+            ))}
         </nav>
-        <div className="storage">
-          <p>
-            <HardDrive size={17} />
-            Local storage
-          </p>
-          <progress max={state.disk || state.usage || 1} value={state.usage} />
-          <small>{bytes(state.usage)} used</small>
-        </div>
+        <nav aria-label="Preferences">
+          <a
+            href="#settings"
+            aria-current={inSettings ? "page" : undefined}
+            title="Settings"
+            aria-label="Settings"
+          >
+            <SettingsIcon />
+            <span>Settings</span>
+          </a>
+        </nav>
+        <a
+          className="engine"
+          href={ready ? "#hardware" : "#models"}
+          title={
+            offline ? "Disconnected" : ready ? "Engine ready" : "Model required"
+          }
+        >
+          <i className={"dot " + (ready && !offline ? "" : "warn")} />
+          <span>
+            {offline
+              ? "Disconnected"
+              : running
+                ? "Transcribing"
+                : ready
+                  ? "Engine ready"
+                  : "Model required"}
+          </span>
+        </a>
       </aside>
-      <div className="body">
+      <div className="body" inert={menu}>
         <div className="top">
           <button
             className="icon desktop"
             aria-label="Toggle sidebar"
+            title="Toggle sidebar"
             onClick={() => collapse(!collapsed)}
           >
             <PanelLeft />
           </button>
           <button
             className="icon mobile"
+            ref={opener}
             aria-label="Menu"
-            onClick={() => toggle(!menu)}
+            onClick={() => toggle(true)}
           >
             <Menu />
           </button>
           <span className="crumb">
-            {pages.slice(0, 5).some(([k]) => k === page)
-              ? "Workspace"
-              : "System"}
-            <ChevronRight size={14} />
+            {inSettings ? "Settings" : "Workspace"} <ChevronRight size={14} />
           </span>
           <strong>{label}</strong>
           <div className="grow" />
           <span className="privacy">
-            <ShieldCheck size={17} />
-            Local processing
+            <ShieldCheck /> Local processing
           </span>
-          <a href="#hardware" className="hardware">
-            <i className={"dot " + (offline ? "warn" : "")} />
-            {offline
-              ? "Disconnected"
-              : state.hardware.cuda
-                ? "GPU available"
-                : "CPU ready"}
-          </a>
-          <a className="help" href="#about" aria-label="About VoiceLab">
-            <CircleHelp size={19} />
-          </a>
+          <div className="themes" role="group" aria-label="Appearance">
+            {themes.map(([name, Icon]) => (
+              <button
+                key={name}
+                title={name + " theme"}
+                aria-label={name + " theme"}
+                aria-pressed={theme === name}
+                onClick={() => setTheme(name)}
+              >
+                <Icon />
+              </button>
+            ))}
+          </div>
         </div>
-        <main>{content()}</main>
-        <footer>
-          <span>
-            <i className={"dot " + (ready && !offline ? "" : "warn")} />
-            {offline
-              ? "Server unavailable"
-              : ready
-                ? "Faster Whisper"
-                : "Model required"}
-          </span>
-          <span>{model}</span>
-          <span>
-            {(
-              running?.device ||
-              state.default_device ||
-              state.hardware.device
-            ).toUpperCase()}
-          </span>
-          <div className="grow" />v{state.version}
-        </footer>
+        <main>
+          {inSettings && (
+            <nav className="settings-tabs" aria-label="Settings sections">
+              {pages.slice(5).map(([k, title, Icon]) => (
+                <a
+                  key={k}
+                  href={"#" + k}
+                  aria-current={page === k ? "page" : undefined}
+                >
+                  <Icon />
+                  {title}
+                </a>
+              ))}
+            </nav>
+          )}
+          {content()}
+        </main>
       </div>
       {message && (
         <div role="status" className="toast">
           {message}
-          <button onClick={() => toast("")}>
+          <button aria-label="Dismiss" onClick={() => toast("")}>
             <X size={18} />
           </button>
         </div>

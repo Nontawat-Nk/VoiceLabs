@@ -1,6 +1,10 @@
+import type { Provider, Diagnostic } from "./provider";
 import { useRef, useState } from "react";
 import {
   Upload,
+  Link2,
+  FolderOpen,
+  LockKeyhole,
   AudioLines,
   Check,
   LoaderCircle,
@@ -29,7 +33,31 @@ export type Prefs = {
   revision_days: number;
   delete_history: boolean;
 };
+export const sourceLabels = {
+  manual: "YouTube Manual Captions",
+  automatic: "YouTube Automatic Captions",
+  translated: "YouTube Translated Captions",
+  whisper: "Local Whisper Transcription",
+};
+export type Provenance = {
+  source: keyof typeof sourceLabels;
+  source_url: string;
+  video_id: string;
+  title: string;
+  channel: string | null;
+  original_language: string | null;
+  language: string | null;
+  method: "smart" | "captions" | "local";
+  retrieved: number;
+  elapsed: number;
+  model: string | null;
+  translated: boolean;
+  from_language?: string;
+};
 export type Job = {
+  provenance: Provenance | null;
+  has_audio: boolean;
+  ext: string;
   id: number;
   recording: string;
   name: string;
@@ -58,9 +86,11 @@ export type Model = {
   error: string;
 };
 export type LinkItem = {
+  diagnostic?: Diagnostic;
   id: number;
   line: number;
   provider: string;
+  mode?: "smart" | "captions" | "local" | null;
   video: string | null;
   status:
     "waiting" | "downloading" | "invalid" | "duplicate" | "failed" | "skipped";
@@ -71,6 +101,7 @@ export const pendingDownload = (item: LinkItem) =>
 export type State = {
   jobs: Job[];
   downloads: LinkItem[];
+  youtube_provider?: Provider;
   youtube: { phase: string; received: number; total: number | null } | null;
   preferences: Prefs;
   default_device: string;
@@ -112,7 +143,13 @@ export const unique = (jobs: Job[]) =>
     jobs.find((j) => j.recording === id)!,
   );
 export const language = (key: string) =>
-  ({ en: "English", th: "Thai", mixed: "Thai + English", auto: "Auto" })[key] ||
+  ({
+    und: "Unspecified",
+    en: "English",
+    th: "Thai",
+    mixed: "Thai + English",
+    auto: "Auto",
+  })[key] ||
   key ||
   "—";
 export const bytes = (n: number) =>
@@ -154,11 +191,19 @@ export async function api<T = unknown>(
     body: data ? body : JSON.stringify(body),
   });
   if (!res.ok) {
+    if (res.status === 405 && path.startsWith("import/youtube")) {
+      throw new Error(
+        "The local server does not support this YouTube action. Once the queue is idle, run stop.ps1, then start.ps1 and refresh this page.",
+      );
+    }
     const error = await res.json().catch(() => null);
-    throw new Error(
-      typeof error?.detail === "string"
-        ? error.detail
-        : error?.detail?.[0]?.msg || "Request failed (" + res.status + ")",
+    throw Object.assign(
+      new Error(
+        typeof error?.detail === "string"
+          ? error.detail
+          : error?.detail?.[0]?.msg || "Request failed (" + res.status + ")",
+      ),
+      { diagnostic: error?.diagnostic },
     );
   }
   return res.json();
@@ -243,42 +288,36 @@ const formats = [
   "MOV",
   "WebM",
 ];
-function Signal({ right = false }) {
+// Decorative contours only. The document player uses the recording's peaks.
+function Ribbon({ right = false }: { right?: boolean }) {
   return (
     <svg
-      className={"signal " + (right ? "right" : "")}
-      viewBox="0 0 400 160"
+      className={"ribbon " + (right ? "right" : "")}
+      viewBox="0 0 360 200"
       preserveAspectRatio="none"
-      aria-hidden
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
     >
-      {Array.from({ length: 100 }, (_, i) => {
-        const g = (center: number, spread: number) =>
-          Math.exp(-(((center - i) / spread) ** 2));
-        const a = right
-          ? 0.64 * g(17, 9) + 0.94 * g(42, 8) + 0.4 * g(62, 5) + 0.25 * g(78, 8)
-          : 0.4 * g(9, 8) +
-            0.98 * g(31, 10) +
-            0.62 * g(50, 5) +
-            0.34 * g(66, 8) +
-            0.1 * g(83, 4);
-        const h =
-          1.4 +
-          (0.07 + a) *
-            (19 + 54 * (0.5 + 0.5 * Math.sin(i * 12.1 + Math.cos(i * 4.6))));
+      {Array.from({ length: 32 }, (_, i) => {
+        const t = i / 31;
         return (
           <path
             key={i}
-            d={`M${4 * i} ${80 - h} v${2 * h}`}
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
+            d={`M-10 ${54 + t * 84} C65 ${-50 + 210 * t} 108 ${254 - 96 * t} 192 ${106 - 46 * t} S278 ${90 + 70 * t} 370 ${90 + t * 20}`}
           />
         );
       })}
     </svg>
   );
 }
-export function Drop({ add }: { add: (files: File[]) => void }) {
+export function Drop({
+  add,
+  home = false,
+}: {
+  add: (files: File[]) => void;
+  home?: boolean;
+}) {
   const picker = useRef<HTMLInputElement>(null);
   const [over, set] = useState(false);
   return (
@@ -290,11 +329,11 @@ export function Drop({ add }: { add: (files: File[]) => void }) {
         ref={picker}
         accept={formats.map((x) => "." + x.toLowerCase()).join(",")}
         onChange={(e) => {
-          add(Array.from(e.target.files || []));
+          if (e.target.files?.length) add(Array.from(e.target.files));
           e.target.value = "";
         }}
       />
-      <button
+      <div
         className={"drop " + (over ? "over" : "")}
         onClick={() => picker.current?.click()}
         onDragOver={(e) => {
@@ -305,20 +344,48 @@ export function Drop({ add }: { add: (files: File[]) => void }) {
         onDrop={(e) => {
           e.preventDefault();
           set(false);
-          add(Array.from(e.dataTransfer.files));
+          if (e.dataTransfer.files.length)
+            add(Array.from(e.dataTransfer.files));
         }}
       >
-        <Signal />
-        <Signal right />
+        <Ribbon />
+        <Ribbon right />
         <span className="upload">
-          <Upload size={25} />
+          <Upload size={26} />
         </span>
-        <strong>Drop audio files here</strong>
-        <span>
-          or <b>browse files</b> to import
-        </span>
-        <small>{formats.join("  ·  ")}</small>
-      </button>
+        <strong>
+          {over ? "Release to import" : "Drop your recording here"}
+        </strong>
+        <span title={formats.join(", ")}>M4A, MP3, WAV and more</span>
+        <div className="toolbar">
+          <button
+            className="primary"
+            onClick={(e) => {
+              e.stopPropagation();
+              picker.current?.click();
+            }}
+          >
+            <FolderOpen />
+            Browse Files
+          </button>
+          {home && (
+            <a
+              className="secondary"
+              href="#new/links"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Link2 />
+              Paste link
+            </a>
+          )}
+        </div>
+      </div>
+      {home && (
+        <p className="local">
+          <LockKeyhole size={14} />
+          Processed locally. Never uploaded.
+        </p>
+      )}
     </>
   );
 }
@@ -361,28 +428,10 @@ export function OptionsForm({
             <option value="mixed">Thai + English (mixed)</option>
           </select>
         </label>
-        <label>
-          Device
-          <select
-            value={o.device}
-            onChange={(e) => update({ device: e.target.value })}
-          >
-            <option value="auto">Auto select</option>
-            <option value="cuda">Prefer NVIDIA GPU</option>
-            <option value="cuda_low">NVIDIA GPU · Low VRAM</option>
-            <option value="cpu">CPU only</option>
-          </select>
-        </label>
       </div>
-      {o.device === "cuda_low" && (
-        <p>
-          Uses INT8 and processes one window at a time. Falls back to CPU if GPU
-          memory or support is insufficient.
-        </p>
-      )}
       {!models.find((m) => m.name === o.model)?.ready && (
         <p className="warn">
-          This model is missing. <a href="#models">Open Model Manager</a>
+          This model is missing. <a href="#models">Open AI Models</a>
         </p>
       )}
       <div className="signal-option">
@@ -408,7 +457,25 @@ export function OptionsForm({
         </p>
       </div>
       <details>
-        <summary>Advanced settings</summary>
+        <summary>Advanced Options</summary>{" "}
+        <label>
+          Device
+          <select
+            value={o.device}
+            onChange={(e) => update({ device: e.target.value })}
+          >
+            <option value="auto">Auto select</option>
+            <option value="cuda">Prefer NVIDIA GPU</option>
+            <option value="cuda_low">NVIDIA GPU · Low VRAM</option>
+            <option value="cpu">CPU only</option>
+          </select>
+        </label>
+        {o.device === "cuda_low" && (
+          <p>
+            Uses INT8 and processes one window at a time. Falls back to CPU if
+            GPU memory or support is insufficient.
+          </p>
+        )}
         <div className="fields">
           <label>
             Beam size

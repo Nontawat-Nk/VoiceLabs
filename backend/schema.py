@@ -49,3 +49,22 @@ class Preferences(BaseModel):
 class Edit(BaseModel):
     version: int
     changes: dict[int, str]
+
+
+class CaptionImport(LinkPreview):
+    mode: Literal["smart", "captions"] = "smart"
+    track: str = Field(min_length=1, max_length=128)
+    permitted: bool = Field(strict=True)
+
+
+class YouTubePlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["smart", "captions", "local"]
+    caption_language: Literal["original", "th", "en"] = "original"
+    captions_permitted: bool = Field(default=False, strict=True)
+    audio_permitted: bool = Field(default=False, strict=True)
+    transcription: Options | None = None
+
+
+class YouTubeBatch(LinkList):
+    options: YouTubePlan

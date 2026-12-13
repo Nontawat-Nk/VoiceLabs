@@ -46,12 +46,12 @@ const labels = {
   clipped: "Clipping",
 };
 const hues = {
-  clear: "#2dd4bf",
-  pause: "#394961",
-  weak: "#fbbf24",
-  noisy: "#b497ff",
-  weak_noisy: "#fb923c",
-  clipped: "#f87171",
+  clear: "--success",
+  pause: "--muted",
+  weak: "--warning",
+  noisy: "--accent",
+  weak_noisy: "--noise",
+  clipped: "--error",
 };
 const flag = (r: WindowReading) => r.kind !== "pause" && r.kind !== "clear";
 
@@ -132,9 +132,10 @@ export function Quality({
     const ctx = el.getContext("2d")!;
     function draw() {
       el.width = Math.max(1, Math.round(el.clientWidth * devicePixelRatio));
+      const styles = getComputedStyle(el);
       const scale = el.width / duration;
       for (const w of windows) {
-        ctx.fillStyle = hues[w.kind];
+        ctx.fillStyle = styles.getPropertyValue(hues[w.kind]);
         ctx.fillRect(
           Math.floor(w.start * scale),
           0,
@@ -146,7 +147,15 @@ export function Quality({
     const resize = new ResizeObserver(draw);
     resize.observe(el);
     draw();
-    return () => resize.disconnect();
+    const theme = new MutationObserver(draw);
+    theme.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    return () => {
+      resize.disconnect();
+      theme.disconnect();
+    };
   }, [duration, windows]);
   const label =
     r.kind === "clipped"
@@ -208,7 +217,7 @@ export function Quality({
         <div className="signal-key">
           {keys.map((k) => (
             <span key={k}>
-              <i style={{ background: hues[k] }} />
+              <i style={{ background: "var(" + hues[k] + ")" }} />
               {labels[k]}
             </span>
           ))}
@@ -216,7 +225,9 @@ export function Quality({
         <div className="measurements">
           <div>
             <small>{clock(r.start, true)}</small>
-            <b style={{ color: hues[r.kind] }}>{labels[r.kind]}</b>
+            <b style={{ color: "var(" + hues[r.kind] + ")" }}>
+              {labels[r.kind]}
+            </b>
           </div>
           <div>
             <small>RMS level</small>

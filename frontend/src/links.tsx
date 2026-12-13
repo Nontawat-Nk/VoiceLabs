@@ -1,3 +1,4 @@
+import { Diagnostics, Diagnostic, Provider } from "./provider";
 import { useEffect, useRef, useState } from "react";
 import {
   CircleCheck,
@@ -22,10 +23,39 @@ type VideoPreview = {
 
 type Submission = { links: string[]; permitted: boolean; count: number };
 
-export function useLinks() {
+export function useLinkReview(text: string) {
+  const [review, setReview] = useState<{
+    text: string;
+    items: LinkItem[];
+    error: string;
+  }>();
+  useEffect(() => {
+    if (!text.trim()) return;
+    let current = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await api<LinkItem[]>("import/links/check", "POST", {
+          links: text.split(/\r?\n/),
+        });
+        if (current) setReview({ text, items: result, error: "" });
+      } catch (e) {
+        if (current)
+          setReview({ text, items: [], error: (e as Error).message });
+      }
+    }, 200);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [text]);
+
+  return review?.text === text ? review : { items: [], error: "" };
+}
+
+export function useLinks(provider: Provider | undefined, refresh: () => void) {
+  const [diagnostic, setDiagnostic] = useState<Diagnostic>();
   const [text, setText] = useState("");
-  const [items, setItems] = useState<LinkItem[]>([]);
-  const [error, setError] = useState("");
+  const { items, error } = useLinkReview(text);
   const [permitted, setPermitted] = useState(false);
   const [previews, setPreviews] = useState<
     Record<string, VideoPreview | string>
@@ -48,32 +78,12 @@ export function useLinks() {
 
   function edit(value: string) {
     if (value === text) return;
-    setItems([]);
     setPermitted(false);
-    setError("");
     setText(value);
   }
 
-  useEffect(() => {
-    if (!text.trim()) return;
-    let current = true;
-    const timer = window.setTimeout(async () => {
-      try {
-        const result = await api<LinkItem[]>("import/links/check", "POST", {
-          links: text.split(/\r?\n/),
-        });
-        if (current) setItems(result);
-      } catch (e) {
-        if (current) setError((e as Error).message);
-      }
-    }, 200);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [text]);
-
   async function previewVideos() {
+    setDiagnostic(undefined);
     const run = ++previewRun.current;
     for (const item of videos) {
       if (run !== previewRun.current) return;
@@ -89,11 +99,22 @@ export function useLinks() {
         setPreviews((prev) => ({ ...prev, [video]: result }));
       } catch (e) {
         setPreviews((prev) => ({ ...prev, [video]: (e as Error).message }));
+        const detail = (e as { diagnostic?: Diagnostic }).diagnostic;
+        setDiagnostic(detail);
+        refresh();
+        if (
+          detail?.kind === "rate_limited" ||
+          detail?.kind === "cooldown" ||
+          detail?.retry_after
+        )
+          break;
       }
     }
     setLoading("");
   }
   return {
+    provider,
+    diagnostic,
     text,
     edit,
     items,
@@ -129,7 +150,8 @@ export function LinkInput({ batch }: { batch: ReturnType<typeof useLinks> }) {
       </div>
       <p id="link-help">
         Paste one link per line. Mix YouTube, Google Drive, OneDrive and
-        SharePoint links available without sign-in.
+        SharePoint links available without sign-in. YouTube links here use local
+        transcription. For captions, use the YouTube tab.
       </p>
       <textarea
         aria-label="Recording links"
@@ -163,7 +185,11 @@ export function LinkInput({ batch }: { batch: ReturnType<typeof useLinks> }) {
             {videos.some(
               (item) => typeof previews[item.video!] !== "object",
             ) && (
-              <button className="secondary" onClick={batch.previewVideos}>
+              <button
+                className="secondary"
+                disabled={!!batch.provider?.remaining}
+                onClick={batch.previewVideos}
+              >
                 {loading ? (
                   <LoaderCircle className="animate-spin" />
                 ) : (
@@ -177,6 +203,13 @@ export function LinkInput({ batch }: { batch: ReturnType<typeof useLinks> }) {
               </button>
             )}
           </div>
+          {videos.length > 0 &&
+            (batch.diagnostic || !!batch.provider?.remaining) && (
+              <Diagnostics
+                provider={batch.provider}
+                error={batch.diagnostic ?? batch.provider?.diagnostic}
+              />
+            )}
           <div className="link-list">
             {items.map((item) => {
               const preview = item.video && previews[item.video];
@@ -300,7 +333,7 @@ export function DownloadList({
             </span>
           </div>
           <progress
-            aria-label="YouTube audio download"
+            aria-label="YouTube transfer"
             max={transfer.total || 1}
             value={transfer.total ? transfer.received : undefined}
           />
@@ -314,12 +347,35 @@ export function DownloadList({
               <strong>
                 {item.provider} · Line {item.line}
                 {item.video && " · " + item.video}
+                {item.mode &&
+                  " · " +
+                    {
+                      smart: "Smart Auto",
+                      captions: "Caption Retrieval",
+                      local: "Local Transcription",
+                    }[item.mode]}
               </strong>
-              {item.error && <p className="warn">{item.error}</p>}
+              {item.diagnostic && (
+                <Diagnostics
+                  provider={state.youtube_provider}
+                  error={item.diagnostic}
+                />
+              )}
+              {item.error && !item.diagnostic && (
+                <p className="warn">{item.error}</p>
+              )}
             </div>
-            <span className={"capitalize " + item.status}>{item.status}</span>
+            <span className={"capitalize " + item.status}>
+              {item.mode && item.status === "downloading"
+                ? "Processing"
+                : item.status}
+            </span>
             {item.status === "failed" && (
-              <button className="plain" onClick={() => update(item, "retry")}>
+              <button
+                className="plain"
+                disabled={!!item.video && !!state.youtube_provider?.remaining}
+                onClick={() => update(item, "retry")}
+              >
                 <RotateCw />
                 Retry
               </button>

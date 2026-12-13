@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -20,6 +21,7 @@ from . import (
     MODELS,
     ROOT,
     audio,
+    captions,
     db,
     google_drive,
     hardware,
@@ -27,11 +29,15 @@ from . import (
     models,
     onedrive,
     queue,
+    remote_media,
+    transcript_file,
     youtube,
 )
 from .db import engine, jobs, log, rows, segments, sql
 from .export import render
+from .filenames import repair_filename
 from .schema import (
+    CaptionImport,
     Edit,
     LinkBatch,
     LinkImport,
@@ -39,9 +45,12 @@ from .schema import (
     LinkPreview,
     Options,
     Preferences,
+    YouTubeBatch,
     YouTubeImport,
+    YouTubePlan,
 )
 from .signal_tools import enhanced_path
+from .youtube_guard import ProviderError, guard
 
 
 @asynccontextmanager
@@ -82,6 +91,8 @@ async def local_only(request: Request, call_next):
 
 @app.exception_handler(ValueError)
 def invalid(_, exc):
+    if isinstance(exc, ProviderError):
+        return JSONResponse({"detail": str(exc), "diagnostic": exc.diagnostic}, 400)
     return JSONResponse({"detail": str(exc)}, 400)
 
 
@@ -110,6 +121,7 @@ def state():
         jobs=history,
         downloads=app.state.downloads.snapshot(),
         youtube=youtube.progress(),
+        youtube_provider=guard.status(),
         preferences=prefs,
         models=inventory,
         logs=logs,
@@ -147,7 +159,7 @@ def upload(file: UploadFile, options: str = Form(...)):
         opts = Options.model_validate_json(options).model_dump()
     except ValidationError as exc:
         raise ValueError("Invalid transcription settings.") from exc
-    name = Path(file.filename or "").name
+    name = repair_filename(Path(file.filename or "").name)
     if not name or len(name) > 255:
         raise ValueError("Invalid file name.")
     return import_recording(name, audio.copy_source(file.file, name), opts)
@@ -168,6 +180,90 @@ def preview_youtube(request: LinkPreview):
     return youtube.preview(request.url)
 
 
+@app.post("/api/import/youtube/discover")
+def discover_captions(request: LinkPreview):
+    return captions.inspect(request.url)[0]
+
+
+@app.post("/api/import/youtube/captions")
+def import_captions(request: CaptionImport):
+    if not request.permitted:
+        raise ValueError("Confirm that you have permission to save these captions.")
+    with youtube.importing("Checking caption tracks"):
+        return save_captions(*captions.retrieve(request, check_track))
+
+
+def check_track(track):
+    with engine.connect() as c:
+        check_duplicate(c, "youtube:captions:" + track)
+
+
+@app.post("/api/import/transcript")
+def import_transcript(file: UploadFile):
+    name = remote_media.safe_filename(file.filename or "")
+    ext = Path(name).suffix.lower()
+    data = file.file.read(transcript_file.LIMIT + 1)
+    parts = transcript_file.parse(data, ext)
+    digest = "transcript:" + ext + ":" + hashlib.sha256(data).hexdigest()
+    return save_text(
+        name, digest, max(p["end"] for p in parts), parts, {"file": ext}, time.time(), 0, "und"
+    )
+
+
+def save_captions(metadata, parts):
+    digest = "youtube:captions:" + metadata["id"]
+    duration = metadata["duration"] or parts[-1]["end"]
+    title = metadata["title"].replace("/", "-").replace("\\", "-")
+    name = (remote_media.safe_filename(title[:240]) or "YouTube captions") + ".json3"
+    return save_text(
+        name,
+        digest,
+        duration,
+        parts,
+        {"youtube": metadata},
+        metadata["retrieved"],
+        metadata["elapsed"],
+        metadata["language"],
+    )
+
+
+def save_text(name, digest, duration, parts, origin, created, elapsed, language):
+    rid = uuid.uuid4().hex
+    with engine.begin() as c:
+        c.exec_driver_sql("BEGIN IMMEDIATE")
+        check_duplicate(c, digest)
+        sql(
+            c,
+            """INSERT INTO recordings(id,name,hash,created,duration,size,metadata,ext)
+               VALUES(:rid,:name,:digest,:now,:duration,0,:meta,:ext)""",
+            rid=rid,
+            name=name,
+            digest=digest,
+            now=created,
+            duration=duration,
+            meta=json.dumps(origin),
+            ext=Path(name).suffix.lower(),
+        )
+        jid = sql(
+            c,
+            """INSERT INTO jobs(recording,options,status,created,elapsed,position,language)
+               VALUES(:rid,:options,'completed',:now,:elapsed,:duration,:language)""",
+            rid=rid,
+            options=json.dumps({"language": language}),
+            now=created,
+            elapsed=elapsed,
+            duration=duration,
+            language=language,
+        ).lastrowid
+        c.exec_driver_sql(
+            """INSERT INTO segments(job,sequence,start,end,original,text,words)
+               VALUES(?,?,?,?,?,?,'[]')""",
+            [(jid, i, p["start"], p["end"], p["text"], p["text"]) for i, p in enumerate(parts)],
+        )
+        log(c, f"Job {jid} imported {len(parts)} transcript segments.")
+    return {"id": jid}
+
+
 @app.post("/api/import/youtube")
 def import_youtube(request: YouTubeImport):
     if not request.permitted:
@@ -176,18 +272,44 @@ def import_youtube(request: YouTubeImport):
         return import_link(request, youtube.download)
 
 
-def import_link(request, download):
+def import_link(request, download, *, method="local"):
     if not models.installed(request.options.model):
         raise ValueError("Download the selected model in Model Manager first.")
-    name, staged = download(request.url)
-    return import_recording(name, staged, request.options.model_dump())
+    name, staged, *metadata = download(request.url)
+    origin = {**metadata[0], "method": method} if metadata else None
+    return import_recording(name, staged, request.options.model_dump(), origin)
+
+
+@app.post("/api/import/youtube/batch")
+def queue_youtube(request: YouTubeBatch):
+    plan = request.options
+    if plan.mode == "local" or (plan.mode == "smart" and plan.audio_permitted):
+        if not plan.transcription or not models.installed(plan.transcription.model):
+            raise ValueError("Choose an installed model for local transcription.")
+    return {"added": app.state.downloads.submit(request)}
+
+
+def import_queued_video(url, plan):
+    local = plan.mode == "local"
+    with youtube.importing("Checking audio" if local else "Checking caption tracks", wait=True):
+        if not local:
+            try:
+                return save_captions(*captions.retrieve_batch(url, plan, check_track))
+            except captions.NoCaptions:
+                if plan.mode != "smart" or not plan.audio_permitted:
+                    raise
+        youtube._update("Checking audio")
+        request = LinkImport(url=url, options=plan.transcription)
+        return import_link(request, youtube.download, method=plan.mode)
 
 
 def import_queued_link(provider, url, options):
+    if isinstance(options, YouTubePlan):
+        return import_queued_video(url, options)
     request = LinkImport(url=url, options=options)
     if provider == "YouTube":
         # Permission was checked for the entire batch before accepting any links.
-        with youtube.importing():
+        with youtube.importing(wait=True):
             return import_link(request, youtube.download)
     if provider == "Google Drive":
         return import_google_drive(request)
@@ -212,7 +334,7 @@ def update_link(item_id: int, action: Literal["retry", "remove"]):
     return {"ok": True}
 
 
-def import_recording(name, staged, opts):
+def import_recording(name, staged, opts, youtube_metadata=None):
     rid = uuid.uuid4().hex
     tmp, digest = staged
     wav = AUDIO / f"{rid}.wav"
@@ -222,6 +344,8 @@ def import_recording(name, staged, opts):
         with engine.connect() as c:
             check_duplicate(c, digest)
         meta = audio.decode(tmp, wav)
+        if youtube_metadata:
+            meta["youtube"] = youtube_metadata
         with models.lock, engine.begin() as c:
             c.exec_driver_sql("BEGIN IMMEDIATE")
             check_duplicate(c, digest)
@@ -252,8 +376,13 @@ def import_recording(name, staged, opts):
 def check_duplicate(c, digest):
     existing = sql(c, "SELECT name FROM recordings WHERE hash=:hash", hash=digest).scalar()
     if existing:
+        if digest.startswith(("youtube:captions:", "transcript:")):
+            raise HTTPException(
+                409, f"Already imported as {existing}. Open Transcripts to edit it."
+            )
         raise HTTPException(
-            409, f"Already imported as {existing}. Open Recordings to run it again."
+            409,
+            f"Already imported as {repair_filename(existing)}. Open Recordings to run it again.",
         )
 
 
@@ -274,6 +403,8 @@ def cancel(jid: int):
 def retry(jid: int, options: Options | None = None):
     with models.lock, engine.begin() as c:
         job = get_job(c, jid)
+        if not job["has_audio"]:
+            raise HTTPException(409, "This transcript has no audio. Import authorized audio first.")
         new = queue.enqueue(
             c, job["recording"], options.model_dump() if options else job["options"]
         )
@@ -300,6 +431,8 @@ def details(jid: int):
 def playback(jid: int, enhanced: bool = False):
     with engine.connect() as c:
         job = get_job(c, jid)
+    if not job["has_audio"]:
+        raise HTTPException(404, "This transcript has no audio.")
     if enhanced:
         if (
             job["status"] != "completed"
@@ -350,6 +483,10 @@ def export(
         job = get_job(c, jid)
         if job["status"] != "completed":
             raise HTTPException(409, "Wait for completion.")
+        if job["ext"] == ".txt":
+            if fmt in ("srt", "vtt"):
+                raise ValueError("TXT files have no subtitle timestamps.")
+            timestamps = False
         body = render(job, segments(c, jid), fmt, timestamps or fmt in ("srt", "vtt"), original)
         name = quote(Path(job["name"]).stem + "." + fmt)
         return Response(
@@ -398,7 +535,7 @@ def remove(name: str):
         raise HTTPException(404)
     with models.lock, engine.begin() as c:
         if any(
-            j["options"]["model"] == name and j["status"] in ("queued", "processing")
+            j["status"] in ("queued", "processing") and j["options"].get("model") == name
             for j in jobs(c)
         ):
             raise ValueError("Model is in use.")

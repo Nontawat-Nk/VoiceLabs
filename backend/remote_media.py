@@ -15,6 +15,7 @@ from urllib.request import (
 )
 
 from . import AUDIO, audio
+from .filenames import repair_filename
 
 MAX_BYTES = 4 * 1024**3
 DISK_RESERVE = 128 * 1024**2
@@ -45,7 +46,7 @@ def https_url(url, error):
 
 
 def safe_filename(path):
-    leaf = path.replace("\\", "/").rsplit("/", 1)[-1]
+    leaf = repair_filename(path.replace("\\", "/").rsplit("/", 1)[-1])
     leaf = re.sub(r'[\x00-\x1f\x7f<>:"|?*]', "", leaf).strip()
     return leaf if len(leaf) <= 255 else ""
 

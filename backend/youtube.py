@@ -1,16 +1,18 @@
-"""Single-video YouTube preview and audio-only import."""
+"""Single-video yt-dlp provider for metadata, timed text discovery and audio."""
 
 import hashlib
 import re
 import shutil
 import tempfile
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs
 
 from . import AUDIO, remote_media
+from .youtube_guard import ProviderError, classify, guard
 
 LINK_ERROR = "Paste an HTTPS link to one YouTube video, such as a watch, Shorts or youtu.be link."
 ACCESS_ERROR = (
@@ -54,13 +56,14 @@ def _update(phase, received=0, total=None):
 
 
 @contextmanager
-def importing():
+def importing(phase="Checking audio", *, wait=False):
     global _progress
-    if not _active.acquire(blocking=False):
+    if not _active.acquire(blocking=wait):
         raise ValueError("Another YouTube import is in progress. See Processing queue.")
     try:
-        _update("Checking audio")
-        yield
+        with guard.lock:
+            _update(phase)
+            yield
     finally:
         _progress = None
         _active.release()
@@ -75,14 +78,37 @@ class QuietLogger:
 
 
 @contextmanager
-def _client():
+def _client(*, captions=False):
     try:
         from yt_dlp import YoutubeDL
-        from yt_dlp.utils import YoutubeDLError
     except ImportError:
-        raise ValueError(
-            "Run setup.ps1 to install YouTube support, then restart VoiceLab."
+        raise ProviderError(
+            "provider", "Setup", "Run setup.ps1 to install YouTube support, then restart VoiceLab."
         ) from None
+
+    class ProtectedClient(YoutubeDL):
+        blocked = None
+
+        def urlopen(self, req):
+            if self.blocked:
+                raise self.blocked
+            guard.pace()
+            try:
+                response = super().urlopen(req)
+                if response.status == 429:
+                    from yt_dlp.networking.exceptions import HTTPError
+
+                    raise HTTPError(response)
+                return response
+            except Exception as exc:
+                error = classify(exc, "Metadata" if captions else "Audio")
+                if error.kind == "rate_limited" or error.diagnostic["retry_after"]:
+                    # Even non-fatal extractor probes must stop all further requests.
+                    self.blocked = error
+                    if callable(getattr(exc, "close", None)):
+                        exc.close()
+                    raise error from None
+                raise
 
     settings = {
         "allowed_extractors": ["youtube$"],
@@ -96,47 +122,121 @@ def _client():
         "quiet": True,
         "noprogress": True,
         "socket_timeout": 30,
-        "retries": 2,
-        "extractor_retries": 1,
+        "retries": 0,
+        "extractor_retries": 0,
+        "fragment_retries": 0,
         "max_filesize": remote_media.MAX_BYTES,
         "updatetime": False,
     }
-    try:
-        with YoutubeDL(settings) as client:
+    if captions:
+        settings.update(listsubtitles=True, skip_download=True, ignore_no_formats_error=True)
+    with ProtectedClient(settings) as client:
+        try:
             yield client
-    except (YoutubeDLError, OSError):
-        raise ValueError(ACCESS_ERROR) from None
+        finally:
+            if client.blocked:
+                raise client.blocked
 
 
-def _track(client, identifier):
-    info = client.extract_info(
-        f"https://www.youtube.com/watch?v={identifier}", download=False, ie_key="Youtube"
-    )
+def _extract(identifier):
+    with _client(captions=True) as client:
+        info = client.extract_info(
+            f"https://www.youtube.com/watch?v={identifier}",
+            download=False,
+            ie_key="Youtube",
+            process=False,
+        )
     if not info or info.get("id") != identifier or info.get("_type", "video") != "video":
-        raise ValueError(LINK_ERROR)
+        raise ProviderError("provider", "Metadata", LINK_ERROR)
     if info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming", "post_live"):
-        raise ValueError("Choose a finished video with a replay available.")
+        raise ProviderError(
+            "restricted", "Metadata", "Choose a finished video with a replay available."
+        )
     if (
         info.get("availability") not in (None, "public", "unlisted")
         or info.get("has_drm")
-        or info.get("vcodec") != "none"
+        or (info.get("age_limit") or 0) >= 18
+    ):
+        raise ProviderError("restricted", "Metadata")
+    if (info.get("duration") or 0) > 36000:
+        raise ProviderError("provider", "Metadata", "Choose a video up to 10 hours long.")
+    return info
+
+
+def caption_metadata(link):
+    identifier = video_id(link)
+    return _metadata(identifier)
+
+
+def _metadata(identifier):
+    return guard.cached(
+        ("video", identifier), 300, lambda: guard.run("Metadata", lambda: _extract(identifier))
+    )
+
+
+def _track(client, raw):
+    # yt-dlp mutates the format dictionaries during selection.
+    info = client.process_ie_result(
+        {**raw, "formats": [dict(f) for f in raw.get("formats") or []]}, download=False
+    )
+    if (
+        info.get("vcodec") != "none"
         or info.get("acodec") in (None, "none")
         or info.get("ext") not in ("m4a", "webm")
         or info.get("protocol") != "https"
     ):
-        raise ValueError(ACCESS_ERROR)
+        raise ProviderError("provider", "Audio", ACCESS_ERROR)
     host = remote_media.https_url(info.get("url"), ACCESS_ERROR).hostname
     if not host.endswith(".googlevideo.com"):
-        raise ValueError(ACCESS_ERROR)
-    if (info.get("duration") or 0) > 36000 or (info.get("filesize") or 0) > remote_media.MAX_BYTES:
-        raise ValueError("Choose audio up to 10 hours and 4 GiB.")
+        raise ProviderError("provider", "Audio", ACCESS_ERROR)
+    if (info.get("filesize") or 0) > remote_media.MAX_BYTES:
+        raise ProviderError("provider", "Audio", "Choose audio up to 10 hours and 4 GiB.")
     return info
+
+
+def language_code(value):
+    code = (value or "").lower().split("-")[0]
+    return code if re.fullmatch("[a-z]{2,3}", code) and code != "und" else None
+
+
+def video_metadata(info):
+    # yt-dlp marks the original audio format with language_preference 10.
+    formats = info.get("formats") or []
+    marked = {
+        language_code(f.get("language")) for f in formats if f.get("language_preference") == 10
+    }
+    marked.update(
+        language_code(k) for k in (info.get("automatic_captions") or {}) if k.endswith("-orig")
+    )
+    marked.discard(None)
+    if not marked:
+        marked = {
+            language_code(f.get("language"))
+            for f in formats
+            if f.get("acodec") != "none" and f.get("language_preference") != -10
+        }
+        marked.add(language_code(info.get("language")))
+        marked.discard(None)
+    return dict(
+        source_url=f"https://www.youtube.com/watch?v={info['id']}",
+        video_id=info["id"],
+        title=info.get("title") or "YouTube recording",
+        channel=info.get("channel") or info.get("uploader"),
+        original_language=next(iter(marked)) if len(marked) == 1 else None,
+        duration=info.get("duration"),
+    )
+
+
+def _preview_track(raw):
+    with _client() as client:
+        return _track(client, raw)
 
 
 def preview(link):
     identifier = video_id(link)
-    with _client() as client:
-        info = _track(client, identifier)
+    with guard.lock:
+        raw = _metadata(identifier)
+        info = guard.run("Audio", lambda: _preview_track(raw), retry=False)
     return dict(
         title=info.get("title") or "YouTube recording",
         channel=info.get("channel") or info.get("uploader"),
@@ -153,22 +253,28 @@ def _save_track(client, info, folder):
     expected = info.get("filesize")
     space = shutil.disk_usage(AUDIO).free - remote_media.DISK_RESERVE
     if space <= 0 or (expected and expected > space):
-        raise ValueError("There is not enough local space for this recording.")
+        raise ProviderError(
+            "provider", "Audio", "There is not enough local space for this recording."
+        )
 
     def report(event):
         received = event.get("downloaded_bytes") or 0
         if received > min(space, remote_media.MAX_BYTES):
-            raise ValueError("The recording exceeds the download limit or available local space.")
+            raise ProviderError(
+                "provider",
+                "Audio",
+                "The recording exceeds the download limit or available local space.",
+            )
         _update("Downloading audio", received, event.get("total_bytes") or expected)
 
     client.add_progress_hook(report)
     _update("Downloading audio", 0, expected)
     success, _ = client.dl(str(path), info)
     if not success or not path.is_file():
-        raise ValueError(ACCESS_ERROR)
+        raise ProviderError("provider", "Audio", ACCESS_ERROR)
     size = path.stat().st_size
     if not size or size > min(space, remote_media.MAX_BYTES) or (expected and size != expected):
-        raise ValueError("The audio download was incomplete. Try again.")
+        raise ProviderError("provider", "Audio", "The audio download was incomplete. Try again.")
     _update("Preparing audio", size, size)
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -179,10 +285,23 @@ def _save_track(client, info, folder):
 
 def download(link):
     identifier = video_id(link)
+    with guard.lock:
+        raw = _metadata(identifier)
+        try:
+            return guard.run("Audio", lambda: _download(raw), retry=False)
+        except ProviderError:
+            guard.cache.pop(("video", identifier), None)
+            raise
+
+
+def _download(raw):
     with _client() as client, tempfile.TemporaryDirectory(dir=AUDIO) as folder:
-        info = _track(client, identifier)
+        info = _track(client, raw)
         title = remote_media.safe_filename(
             (info.get("title") or "").replace("/", "-").replace("\\", "-")
         )
         name = (title[:240] or "YouTube recording") + "." + info["ext"]
-        return name, _save_track(client, info, Path(folder))
+        metadata = video_metadata(info)
+        staged = _save_track(client, info, Path(folder))
+        metadata.update(source="whisper", method="local", translated=False, retrieved=time.time())
+        return name, staged, metadata

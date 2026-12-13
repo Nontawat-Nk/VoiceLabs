@@ -21,6 +21,43 @@ Run `.\setup.ps1 -Model none` to defer model downloads or choose tiny, base, sma
 4. Open **Transcript workspace** to view any completed run. Click a segment to seek, choose playback speed, or click the target icon to locate the current segment. Search, edit, undo or redo and wait for **Saved**. Original switches to the unchanged machine output. Review names, dates, figures and repeated phrases against the audio.
 5. Export TXT, Markdown, JSON, CSV, SRT or WebVTT. Subtitles always include timings. Other formats can omit them. Copy and export include the whole selected transcript, even when a search filter is active.
 
+## Import a YouTube transcript
+
+Open **New Transcript → YouTube**, paste an HTTPS link to a single finished video and click **Preview video**. The preview uses the installed yt-dlp provider. Choose a mode, check the source and confirm you have permission under YouTube’s terms before importing. Use only content you are allowed to save.
+
+| Mode | What happens |
+| --- | --- |
+| Smart Auto (default) | Recommends manual captions in the identified original language, then automatic captions in that language. An empty manual track can fall back to original automatic captions. |
+| Caption Retrieval | Select a Thai or English track explicitly. Machine-translated options show their source language when known. No audio, video or Whisper model is needed. |
+| Local Transcription | Preview the audio, select an installed model and authorize the audio download. The existing local queue runs Faster Whisper with your settings. |
+
+When the original language is uncertain or no suitable captions are available, choose a track explicitly or select **Use local transcription** and preview the audio. Switching to audio requires a separate confirmation. **Paste links** continues to use audio transcription for YouTube batch imports.
+
+Caption imports open directly in **Transcripts**. You can search, edit, undo, view Original and export all six formats offline. Timestamps are read-only and playback, enhancement, signal analysis and Run again require an audio recording. Import audio separately if needed. Open the source section under the document title to inspect provenance. JSON exports include this information, including the canonical video URL and title. Consider this before sharing an export.
+
+### Queue multiple YouTube videos
+
+In **New Transcript → YouTube**, paste one video link per line. Two or more nonblank lines switch the form to batch mode. Review the selected count and expand the skipped lines to check duplicates, invalid URLs or links from other providers. Link checks run locally. The queue checks each video with YouTube after you click **Add to Queue**.
+
+- **Smart Auto** checks original manual and automatic captions first. Confirm permission to save the captions. Optionally authorize audio for all selected videos and select an installed model. Only missing or empty matching captions trigger that fallback. Restricted videos, network failures and rate limits leave the item available for review.
+- **Caption Retrieval** accepts original language, Thai or English for the entire batch. It never downloads audio or selects machine translations. Use single-video preview to choose a specific translated track.
+- **Local Transcription** requires audio permission and an installed model. Each successful audio import enters the existing transcription queue.
+
+The importer checks videos in input order. Each successful import creates a separate transcript. One failed link does not stop the others. **Queue → Link imports** shows line numbers, video IDs and status. Retry a failure with the same settings, or remove it and submit a new selection to change modes or permissions. Waiting links can be removed. The in-memory link list survives closing the tab but clears on server restart. Saved transcripts and queued local transcription jobs persist.
+
+### Import an existing transcript
+
+In **New Transcript → Local files** or **YouTube**, expand **Import a transcript file**. Select a UTF-8 TXT, SRT or WebVTT file up to 8 MiB and 100,000 lines or cues. The editor opens locally without a model or network request, including during a YouTube cooldown. SRT and VTT retain cue times. TXT uses one segment per nonblank line and supports untimed TXT, Markdown, JSON and CSV exports.
+
+### YouTube limits
+
+- Preview, discovery and import share a five-minute metadata cache per video. Parsed captions are cached for 30 minutes per video, language and track. The shared cache holds up to 32 entries in memory. Signed links stay in memory. Saved transcripts retain the video ID and canonical source URL locally.
+- YouTube requests are serialized. A confirmed HTTP 429 stops new requests, including queued videos. Open **Error diagnostics** to inspect the stage, HTTP status, exception and retry delay. Wait for **Ready to retry** and retry the affected item manually. See [YouTube diagnostics and settings](TROUBLESHOOTING.md#youtube-diagnostics-and-settings).
+- Only Thai and English JSON3 timed text on YouTube’s HTTPS timed-text endpoint is supported. The limit is 8 MiB and 100,000 events per track, with a maximum video length of 10 hours when known. Unsupported, missing and invalid cues are skipped. The picker groups variants by language, source type and translation source language. Importing the same track twice is blocked to protect existing edits.
+- Language and translation labels depend on provider metadata. The app uses original audio and original caption markers or a single unambiguous language hint. It cannot verify the accuracy of subtitles or identify translations uploaded as manual captions. Timestamps are cue-level. Overlap removal is heuristic and may merge intentional repeated words.
+- Restricted videos, sign-in, redirects on caption downloads and access-control workarounds are unsupported. A video that plays in your browser may still have unavailable tracks. If YouTube rate-limits requests, wait and retry later. Network errors do not trigger an audio download.
+- Verification used simulated YouTube responses and local synthetic audio. Live YouTube access has not been verified. No additional paid API or Agent-Reach installation is needed.
+
 ## Queue recordings from links
 
 1. Open **New transcription → Paste links**. Paste one HTTPS link per line. You can mix YouTube videos, Google Drive files and Teams MP4 recordings shared through OneDrive or SharePoint. Each link must allow downloading without sign-in.
