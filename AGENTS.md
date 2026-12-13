@@ -1,0 +1,2 @@
+# VoiceLab
+Keep speech, metadata and edits local. Never send media to a remote service or add telemetry. Network access is limited to explicit dependency or model installation. Keep the UI in English and handle Thai text without token-level spacing. Use the Windows scripts and run pytest and the frontend build before reporting completion. Test with isolated storage, never with personal recordings. Keep Phase 2 outside the core workflow.

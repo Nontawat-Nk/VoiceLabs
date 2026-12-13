@@ -1,0 +1,65 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.pfx
+
+# VoiceLab storage, exports and runtime state
+data/
+exports/
+output/
+recordings/
+transcripts/
+.voicelab*
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+*.part
+*.srt
+*.vtt
+*.zip
+
+# Local model weights and caches
+models/
+*.safetensors
+*.onnx
+*.gguf
+model.bin
+
+# Development environments, dependencies and generated files
+.venv/
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.playwright-cli/
+*.tsbuildinfo
+Thumbs.db
+.DS_Store
+
+# Media files, including recordings placed next to the source
+*.m4a
+*.mp3
+*.wav
+*.aac
+*.flac
+*.ogg
+*.mov
+*.mp4
+*.webm
+*.mkv
+*.wma
+*.opus
+*.avi
+*.m4v

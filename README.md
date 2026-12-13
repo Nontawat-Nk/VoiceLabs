@@ -1,0 +1,51 @@
+# VoiceLab — Local Audio Intelligence
+VoiceLab v0.1.0 is a personal Windows 11 transcription workspace for Thai, English and mixed speech. It runs FastAPI, SQLite, PyAV and Faster Whisper locally with a React client. Audio is never sent to a transcription service. No PyTorch, subscription or API key is used.
+
+## Start
+
+Install Python 3.11 x64 and Node.js 22.12+ or 24 with npm. Open PowerShell in the project folder.
+
+```powershell
+.\start.ps1
+```
+
+On a new checkout the launcher calls `setup.ps1`, which installs the pinned dependencies, builds the UI, applies migrations, verifies decoders, checks hardware and installs the multilingual small model. The browser opens at [VoiceLab](http://127.0.0.1:18764). Use `.\start.ps1 -NoBrowser` to start in the background. Close the server with `.\stop.ps1`. Closing the tab leaves processing active.
+
+Run `.\setup.ps1 -Model none` to defer model downloads or choose tiny, base, small, medium, large-v3 or turbo. Change the default in **Settings** if installing a different model. Initial setup and explicit downloads require connectivity. After setup, the launcher and installed models work offline. Fonts and icons are bundled. The application sets Hugging Face offline and telemetry opt-out flags before importing the runtime.
+
+## Use
+
+1. Share an iPhone Voice Memo to Files, then copy the M4A to Windows. Drop it on Overview, or choose one or more M4A, MP3, WAV, AAC, FLAC, OGG, MP4 or MOV files. VoiceLab copies each source, checks for duplicates and creates mono playback audio.
+2. Choose an installed model, device and language. Auto detection chooses the main language. Mixed mode asks Whisper to detect language per window. A short prompt in the main spoken language can help with specialist vocabulary. Optional word timing is preserved in JSON. Click **Start transcription**.
+3. Watch **Processing queue** for the most recent segments, device, compute type, progress and speed. Speed is audio seconds per processing second. Real-time factor (RTF) is the inverse. GPU requests fall back to CPU when memory or runtime support is insufficient. Jobs are serial. Retry or **Run again** creates a separate transcript from the same recording.
+4. Open **Transcript workspace** to view any completed run. Click a segment to seek, choose playback speed, or click the target icon to locate the current segment. Search, edit, undo or redo and wait for **Saved**. Original switches to the unchanged machine output. Review names, dates, figures and repeated phrases against the audio.
+5. Export TXT, Markdown, JSON, CSV, SRT or WebVTT. Subtitles always include timings. Other formats can omit them. Copy and export include the whole selected transcript, even when a search filter is active.
+
+## Sharing GPU memory
+
+Choose **NVIDIA GPU · Low VRAM** under **Device** to process one window at a time with INT8. The model, beam size and enhancement options stay as selected. Turbo checks for at least 1,536 MiB free with INT8/FP16 or 1,792 MiB for other supported INT8 modes. Other models keep their usual memory checks. These estimates are checked when the job starts. Other applications can change memory availability during a run. If CUDA fails, the job restarts on CPU. The queue shows the actual device and compute type.
+
+## Audio enhancement
+
+In **New transcription** or **Settings**, choose an **Audio enhancement** mode. The default is **Off** so existing workflows keep their speed and storage requirements.
+
+- **Analyze only** adds a signal timeline and recognition indicators without changing the playback signal or requesting retries.
+- **Enhance & compare** builds a separate time-aligned 16 kHz mono WAV. It costs about 115 MB per hour plus extra inference time. The app boosts quiet speech and attenuates noise only in flagged windows. Clipping is marked for review. No new models or packages are required.
+
+For a saved recording, open its transcript and select **Enhance & compare** to queue a separate job with the same settings. To change language or model, choose **Run again** in Recordings and select the mode there. The original run and any edits remain available in Transcript workspace.
+
+1. Open the completed job marked **A/B**. Click the signal timeline or use the arrows to jump between flagged regions. Measurements refer to the source. A dash means the estimate is unavailable.
+2. Toggle **A · Original** and **B · Enhanced** to listen from the same point. The waveform changes with the selected track. Filter by **Different results** to review text suggestions. **Needs review** also includes uncertain recognition and possible omissions.
+3. Use the play buttons beside a result to listen to just that segment. **Use B** replaces the editable text for that segment. **Use A** restores the initial text. Undo, redo and autosave work like ordinary edits. A possible missed segment stays blank until accepted. The Original checkbox shows and exports the unchanged A transcript, independent of the playback toggle.
+
+Each run makes a full baseline pass and retries only affected source intervals. A retry may use different surrounding context. The average log probability (Log P) and estimated no-speech probability are review aids, not accuracy scores. A high score does not guarantee better wording. Close speakers, background music, echo and heavily clipped audio can defeat these estimates. The module does not reconstruct missing audio, remove echo or separate speakers.
+
+## Storage and privacy
+
+Keep the project and data in a local folder outside sync clients. The default data directory is `data`. To change it, stop the app and copy `.env.example` to `.env`. Set `VOICELAB_DATA` to a local folder. Optionally set `VOICELAB_MODELS` separately. Both accept absolute paths, spaces and Unicode. Move the entire data directory while stopped to keep existing history. A new empty path creates a new library.
+
+The database stores settings, jobs, timings, revisions and logs. The audio folder stores source copies and 16 kHz WAV files. Logs and edit revisions default to 30 days. Settings allows other retention periods and a deletion preference for associated logs. Deleting recordings requires confirmation in Recordings and never deletes the external source. Files are local and unencrypted. No remote access or user accounts are provided.
+
+## Development
+
+See [Architecture](ARCHITECTURE.md), [Tests](tests/README.md), [Task checklist](TASKS.md) and [Windows troubleshooting](TROUBLESHOOTING.md). The Python lock targets CPython 3.11 on 64-bit Windows. Dependency inputs are in `requirements.in` and `frontend/package.json`. Use `npm.cmd --prefix frontend run dev` with the local API running to work on the client. Rebuild with `npm.cmd --prefix frontend run build`. Use a single backend process to prevent duplicate queue workers.

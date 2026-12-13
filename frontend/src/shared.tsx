@@ -1,0 +1,463 @@
+import { useRef, useState } from "react";
+import {
+  Upload,
+  AudioLines,
+  Check,
+  LoaderCircle,
+  CircleAlert,
+  Clock3,
+  Ban,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+
+export type Options = {
+  model: string;
+  language: string;
+  device: string;
+  enhancement?: "off" | "analyze" | "compare";
+  vad: boolean;
+  words: boolean;
+  beam: number;
+  silence: number;
+  threshold: number;
+  prompt: string;
+  hints: string;
+};
+export type Prefs = {
+  defaults: Options;
+  log_days: number;
+  revision_days: number;
+  delete_history: boolean;
+};
+export type Job = {
+  id: number;
+  recording: string;
+  name: string;
+  created: number;
+  imported: number;
+  duration: number;
+  elapsed: number;
+  size: number;
+  position: number;
+  options: Options;
+  device: string;
+  compute: string;
+  status: string;
+  language: string;
+  error: string;
+  note: string;
+  version: number;
+};
+export type Model = {
+  name: string;
+  ready: boolean;
+  local: number;
+  size: number;
+  memory: number;
+  downloaded: number | null;
+  error: string;
+};
+export type State = {
+  jobs: Job[];
+  preferences: Prefs;
+  default_device: string;
+  models: Model[];
+  logs: { id: number; created: number; message: string }[];
+  storage: string;
+  model_dir: string;
+  usage: number;
+  version: string;
+  disk: number;
+  hardware: {
+    cpu: string;
+    cores: number;
+    threads: number;
+    ram: number;
+    available: number;
+    gpu: string;
+    vram: number;
+    free: number;
+    driver: string;
+    cuda: boolean;
+    cpu_types: string[];
+    cuda_types: string[];
+    reason: string;
+    version: string;
+    recommended: string;
+    device: string;
+    compute: string;
+  };
+};
+export type Report = (message: string) => void;
+export const go = (page: string) => {
+  location.hash = page;
+};
+export const pending = (j: Job) => ["processing", "queued"].includes(j.status);
+export const completed = (j: Job) => j.status === "completed";
+export const unique = (jobs: Job[]) =>
+  Array.from(new Set(jobs.map((j) => j.recording))).map((id) =>
+    jobs.find((j) => j.recording === id)!,
+  );
+export const language = (key: string) =>
+  ({ en: "English", th: "Thai", mixed: "Thai + English", auto: "Auto" })[key] ||
+  key ||
+  "—";
+export const bytes = (n: number) =>
+  n >= 2 ** 30
+    ? (n / 2 ** 30).toFixed(2) + " GB"
+    : n >= 2 ** 20
+      ? (n / 2 ** 20).toFixed(1) + " MB"
+      : Math.ceil(n / 1024) + " KB";
+export const date = (t: number) =>
+  new Date(t * 1000).toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+export function clock(t: number, full = false) {
+  const n = Math.floor(t || 0),
+    pad = (v: number) => String(v).padStart(2, "0");
+  return (
+    (full || n >= 3600 ? pad(Math.floor(n / 3600)) + ":" : "") +
+    pad(Math.floor(n / 60) % 60) +
+    ":" +
+    pad(n % 60)
+  );
+}
+export async function api<T = unknown>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+): Promise<T> {
+  const data = body instanceof FormData;
+  const res = await fetch("/api/" + path, {
+    method,
+    headers: {
+      "X-VoiceLab": "1",
+      ...(!data && body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: data ? body : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const error = await res.json().catch(() => null);
+    throw new Error(
+      typeof error?.detail === "string"
+        ? error.detail
+        : error?.detail?.[0]?.msg || "Request failed (" + res.status + ")",
+    );
+  }
+  return res.json();
+}
+export function Title({
+  title,
+  sub,
+  children,
+}: {
+  title: string;
+  sub: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="title">
+      <div className="min-w-0">
+        <h1>{title}</h1>
+        <p>{sub}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+export function Empty({
+  icon: Icon = AudioLines,
+  title,
+  sub,
+}: {
+  icon?: LucideIcon;
+  title: string;
+  sub: string;
+}) {
+  return (
+    <div className="empty">
+      <span>
+        <Icon size={26} />
+      </span>
+      <h3>{title}</h3>
+      <p>{sub}</p>
+    </div>
+  );
+}
+export function Badge({ status }: { status: string }) {
+  const Icon =
+    {
+      completed: Check,
+      failed: CircleAlert,
+      queued: Clock3,
+      processing: LoaderCircle,
+      cancelled: Ban,
+    }[status] || Check;
+  return (
+    <span className={"badge " + status}>
+      <Icon
+        size={13}
+        className={status === "processing" ? "animate-spin" : ""}
+      />
+      {status}
+    </span>
+  );
+}
+export function Rows({ items }: { items: [string, React.ReactNode][] }) {
+  return (
+    <dl>
+      {items.map(([title, value]) => (
+        <div key={title}>
+          <dt>{title}</dt>
+          <dd>{value || "—"}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+const formats = ["M4A", "MP3", "WAV", "AAC", "FLAC", "OGG", "MP4", "MOV"];
+function Signal({ right = false }) {
+  return (
+    <svg
+      className={"signal " + (right ? "right" : "")}
+      viewBox="0 0 400 160"
+      preserveAspectRatio="none"
+      aria-hidden
+    >
+      {Array.from({ length: 100 }, (_, i) => {
+        const g = (center: number, spread: number) =>
+          Math.exp(-(((center - i) / spread) ** 2));
+        const a = right
+          ? 0.64 * g(17, 9) + 0.94 * g(42, 8) + 0.4 * g(62, 5) + 0.25 * g(78, 8)
+          : 0.4 * g(9, 8) +
+            0.98 * g(31, 10) +
+            0.62 * g(50, 5) +
+            0.34 * g(66, 8) +
+            0.1 * g(83, 4);
+        const h =
+          1.4 +
+          (0.07 + a) *
+            (19 + 54 * (0.5 + 0.5 * Math.sin(i * 12.1 + Math.cos(i * 4.6))));
+        return (
+          <path
+            key={i}
+            d={`M${4 * i} ${80 - h} v${2 * h}`}
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        );
+      })}
+    </svg>
+  );
+}
+export function Drop({ add }: { add: (files: File[]) => void }) {
+  const picker = useRef<HTMLInputElement>(null);
+  const [over, set] = useState(false);
+  return (
+    <>
+      <input
+        type="file"
+        multiple
+        hidden
+        ref={picker}
+        accept={formats.map((x) => "." + x.toLowerCase()).join(",")}
+        onChange={(e) => {
+          add(Array.from(e.target.files || []));
+          e.target.value = "";
+        }}
+      />
+      <button
+        className={"drop " + (over ? "over" : "")}
+        onClick={() => picker.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          set(true);
+        }}
+        onDragLeave={() => set(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          set(false);
+          add(Array.from(e.dataTransfer.files));
+        }}
+      >
+        <Signal />
+        <Signal right />
+        <span className="upload">
+          <Upload size={25} />
+        </span>
+        <strong>Drop audio files here</strong>
+        <span>
+          or <b>browse files</b> to import
+        </span>
+        <small>{formats.join("  ·  ")}</small>
+      </button>
+    </>
+  );
+}
+export function OptionsForm({
+  options: o,
+  set,
+  models,
+}: {
+  options: Options;
+  set: (o: Options) => void;
+  models: Model[];
+}) {
+  const update = (item: Partial<Options>) => set({ ...o, ...item });
+  return (
+    <div className="options">
+      <div className="fields">
+        <label>
+          Whisper model
+          <select
+            value={o.model}
+            onChange={(e) => update({ model: e.target.value })}
+          >
+            {models.map((m) => (
+              <option key={m.name} value={m.name}>
+                {m.name}
+                {m.ready ? "" : " · Download required"}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Language
+          <select
+            value={o.language}
+            onChange={(e) => update({ language: e.target.value })}
+          >
+            <option value="auto">Detect automatically</option>
+            <option value="th">Thai</option>
+            <option value="en">English</option>
+            <option value="mixed">Thai + English (mixed)</option>
+          </select>
+        </label>
+        <label>
+          Device
+          <select
+            value={o.device}
+            onChange={(e) => update({ device: e.target.value })}
+          >
+            <option value="auto">Auto select</option>
+            <option value="cuda">Prefer NVIDIA GPU</option>
+            <option value="cuda_low">NVIDIA GPU · Low VRAM</option>
+            <option value="cpu">CPU only</option>
+          </select>
+        </label>
+      </div>
+      {o.device === "cuda_low" && (
+        <p>
+          Uses INT8 and processes one window at a time. Falls back to CPU if GPU
+          memory or support is insufficient.
+        </p>
+      )}
+      {!models.find((m) => m.name === o.model)?.ready && (
+        <p className="warn">
+          This model is missing. <a href="#models">Open Model Manager</a>
+        </p>
+      )}
+      <div className="signal-option">
+        <label>
+          Audio enhancement
+          <select
+            value={o.enhancement ?? "off"}
+            onChange={(e) =>
+              update({ enhancement: e.target.value as Options["enhancement"] })
+            }
+          >
+            <option value="off">Off · original audio</option>
+            <option value="analyze">Analyze only</option>
+            <option value="compare">Enhance &amp; compare</option>
+          </select>
+        </label>
+        <p>
+          {o.enhancement === "compare"
+            ? "Adjust weak or noisy speech and retry affected segments. Compare both versions before accepting edits. Adds about 115 MB per audio hour."
+            : o.enhancement === "analyze"
+              ? "Map quiet speech, noise and clipping without changing the audio."
+              : "Choose a signal check or compare an enhanced copy. Your source stays unchanged."}
+        </p>
+      </div>
+      <details>
+        <summary>Advanced settings</summary>
+        <div className="fields">
+          <label>
+            Beam size
+            <input
+              type="number"
+              min="1"
+              max="10"
+              value={o.beam}
+              onChange={(e) => update({ beam: +e.target.value })}
+            />
+          </label>
+          <label>
+            Minimum silence (ms)
+            <input
+              type="number"
+              min="100"
+              max="5000"
+              disabled={!o.vad}
+              value={o.silence}
+              onChange={(e) => update({ silence: +e.target.value })}
+            />
+          </label>
+          <div>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={o.vad}
+                onChange={(e) => update({ vad: e.target.checked })}
+              />
+              Voice activity detection
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={o.words}
+                onChange={(e) => update({ words: e.target.checked })}
+              />
+              Word timestamps
+            </label>
+          </div>
+        </div>
+        <label>
+          Speech threshold · lower for quiet voices
+          <input
+            type="number"
+            min=".16"
+            max=".95"
+            step=".01"
+            disabled={!o.vad}
+            value={o.threshold ?? 0.35}
+            onChange={(e) => update({ threshold: +e.target.value })}
+          />
+        </label>
+        <label>
+          Initial prompt
+          <input
+            placeholder="Optional context in the spoken language"
+            maxLength={1000}
+            value={o.prompt}
+            onChange={(e) => update({ prompt: e.target.value })}
+          />
+        </label>
+        <label>
+          Vocabulary hints
+          <input
+            placeholder="Names or terms to recognize"
+            maxLength={500}
+            value={o.hints}
+            onChange={(e) => update({ hints: e.target.value })}
+          />
+        </label>
+      </details>
+    </div>
+  );
+}
