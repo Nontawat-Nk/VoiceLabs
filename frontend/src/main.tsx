@@ -213,7 +213,7 @@ function App() {
           <div className="grow" />
           <span className="privacy">
             <ShieldCheck size={17} />
-            Local only
+            Local processing
           </span>
           <a href="#hardware" className="hardware">
             <i className={"dot " + (offline ? "warn" : "")} />

@@ -18,6 +18,11 @@ class Options(BaseModel):
     hints: str = Field("", max_length=500)
 
 
+class LinkImport(BaseModel):
+    url: str
+    options: Options
+
+
 class Preferences(BaseModel):
     defaults: Options = Options()
     log_days: int = Field(30, ge=0, le=3650)

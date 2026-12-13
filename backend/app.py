@@ -14,10 +14,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import AUDIO, DATA, MODELS, ROOT, audio, db, hardware, models, queue
+from . import AUDIO, DATA, MODELS, ROOT, audio, db, hardware, models, onedrive, queue
 from .db import engine, jobs, log, rows, segments, sql
 from .export import render
-from .schema import Edit, Options, Preferences
+from .schema import Edit, LinkImport, Options, Preferences
 from .signal_tools import enhanced_path
 
 
@@ -120,8 +120,20 @@ def upload(file: UploadFile, options: str = Form(...)):
     name = Path(file.filename or "").name
     if not name or len(name) > 255:
         raise ValueError("Invalid file name.")
+    return import_recording(name, audio.copy_source(file.file, name), opts)
+
+
+@app.post("/api/import/onedrive")
+def import_onedrive(request: LinkImport):
+    if not models.installed(request.options.model):
+        raise ValueError("Download the selected model in Model Manager first.")
+    name, staged = onedrive.download(request.url)
+    return import_recording(name, staged, request.options.model_dump())
+
+
+def import_recording(name, staged, opts):
     rid = uuid.uuid4().hex
-    tmp, digest = audio.copy_source(file.file, name)
+    tmp, digest = staged
     wav = AUDIO / f"{rid}.wav"
     original = AUDIO / f"{rid}.source{tmp.suffix}"
     success = False

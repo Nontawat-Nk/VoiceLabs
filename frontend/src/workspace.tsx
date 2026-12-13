@@ -199,17 +199,25 @@ export function New({
   source,
 }: { files: File[]; setFiles: (f: File[]) => void; source?: Job } & Props) {
   const [o, set] = useState(source?.options || state.preferences.defaults);
+  const [input, setInput] = useState("file");
+  const [link, setLink] = useState("");
   const [processing, busy] = useState("");
   const [errors, show] = useState<string[]>([]);
+  const fromLink = !source && input === "onedrive";
   async function start() {
     let ok = 0;
     const failed: File[] = [],
       messages: string[] = [];
+    show([]);
     try {
       if (source) {
         busy("Queuing…");
         await api("jobs/" + source.id + "/retry", "POST", o);
         ok++;
+      } else if (fromLink) {
+        busy("Downloading recording…");
+        await api("import/onedrive", "POST", { url: link.trim(), options: o });
+        setLink("");
       } else
         for (const [i, file] of files.entries()) {
           busy("Importing " + (i + 1) + " of " + files.length);
@@ -224,13 +232,13 @@ export function New({
             failed.push(file);
           }
         }
-      if (!source) setFiles(failed);
+      if (!source && !fromLink) setFiles(failed);
       refresh();
       show(messages);
       if (!messages.length) go("queue");
       else if (ok) report(ok + " queued. Check remaining files.");
     } catch (e) {
-      report((e as Error).message);
+      show([(e as Error).message]);
     } finally {
       busy("");
     }
@@ -249,13 +257,55 @@ export function New({
           </section>
         ) : (
           <>
-            <Drop
-              add={(next) => {
-                setFiles([...files, ...next]);
-                show([]);
-              }}
-            />
-            {files.length > 0 && (
+            <section className="panel pad">
+              <label>
+                Recording source
+                <select
+                  value={input}
+                  onChange={(event) => {
+                    setInput(event.target.value);
+                    show([]);
+                  }}
+                >
+                  <option value="file">Local files</option>
+                  <option value="onedrive">Teams recording link</option>
+                </select>
+              </label>
+              {fromLink && (
+                <div className="mt-4">
+                  <label>
+                    OneDrive or SharePoint link
+                    <input
+                      type="url"
+                      value={link}
+                      maxLength={8192}
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-describedby="onedrive-help"
+                      onChange={(event) => {
+                        setLink(event.target.value);
+                        show([]);
+                      }}
+                    />
+                  </label>
+                  <p id="onedrive-help">
+                    Paste the recording’s sharing link. VoiceLab downloads the
+                    MP4 and processes it on this computer. If the link requires
+                    Microsoft sign-in, download the video in your browser and
+                    select Local files.
+                  </p>
+                </div>
+              )}
+            </section>
+            {!fromLink && (
+              <Drop
+                add={(next) => {
+                  setFiles([...files, ...next]);
+                  show([]);
+                }}
+              />
+            )}
+            {!fromLink && files.length > 0 && (
               <section className="panel">
                 {files.map((f, i) => (
                   <div key={i} className="record">
@@ -276,7 +326,7 @@ export function New({
           </>
         )}
         {errors.map((msg, i) => (
-          <p key={i} className="warn">
+          <p key={i} className="warn" role="alert">
             {msg}
           </p>
         ))}
@@ -291,13 +341,14 @@ export function New({
           <button
             className="primary"
             disabled={
-              (!source && !files.length) ||
+              (!source && (fromLink ? !link.trim() : !files.length)) ||
               !state.models.find((m) => m.name === o.model)?.ready
             }
             onClick={start}
           >
             {processing ? <LoaderCircle className="animate-spin" /> : <Play />}
-            {processing || "Start transcription"}
+            {processing ||
+              (fromLink ? "Download and queue" : "Start transcription")}
           </button>
         </div>
       </fieldset>

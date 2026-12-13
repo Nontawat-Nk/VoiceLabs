@@ -22,6 +22,10 @@ FORMATS = {
 
 
 def copy_source(source, filename):
+    return stage_source(iter(lambda: source.read(1024 * 1024), b""), filename)
+
+
+def stage_source(chunks, filename):
     ext = Path(filename).suffix.lower()[1:]
     if ext not in FORMATS:
         raise ValueError("Choose an M4A, MP3, WAV, AAC, FLAC, OGG, MP4 or MOV file.")
@@ -29,7 +33,7 @@ def copy_source(source, filename):
     tmp = tempfile.NamedTemporaryFile(dir=AUDIO, delete=False, suffix="." + ext)
     try:
         with tmp:
-            while chunk := source.read(1024 * 1024):
+            for chunk in chunks:
                 digest.update(chunk)
                 tmp.write(chunk)
         return Path(tmp.name), digest.hexdigest()

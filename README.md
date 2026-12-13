@@ -21,6 +21,14 @@ Run `.\setup.ps1 -Model none` to defer model downloads or choose tiny, base, sma
 4. Open **Transcript workspace** to view any completed run. Click a segment to seek, choose playback speed, or click the target icon to locate the current segment. Search, edit, undo or redo and wait for **Saved**. Original switches to the unchanged machine output. Review names, dates, figures and repeated phrases against the audio.
 5. Export TXT, Markdown, JSON, CSV, SRT or WebVTT. Subtitles always include timings. Other formats can omit them. Copy and export include the whole selected transcript, even when a search filter is active.
 
+## Import a Teams recording
+
+1. In Teams, open the recording and copy its OneDrive or SharePoint sharing link.
+2. In VoiceLab, open **New transcription**, select **Teams recording link** under **Recording source**, and paste the link.
+3. Choose the transcription settings and click **Download and queue**. When the MP4 finishes downloading, it enters the same queue as a local import. The downloaded video and extracted audio stay in VoiceLab's local storage. The sharing link is used for the download and is not saved with the job.
+
+The link must allow downloading without Microsoft sign-in. For a recording that requires your work or school account, download the MP4 in your signed-in browser if your organization permits it, then select **Local files**. The link import supports MP4s up to 4 GiB.
+
 ## Sharing GPU memory
 
 Choose **NVIDIA GPU · Low VRAM** under **Device** to process one window at a time with INT8. The model, beam size and enhancement options stay as selected. Turbo checks for at least 1,536 MiB free with INT8/FP16 or 1,792 MiB for other supported INT8 modes. Other models keep their usual memory checks. These estimates are checked when the job starts. Other applications can change memory availability during a run. If CUDA fails, the job restarts on CPU. The queue shows the actual device and compute type.
